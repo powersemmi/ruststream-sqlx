@@ -6,7 +6,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The row lock form on Postgres, one delivery at a time: the claim locks a row in a transaction,
 //! the handler decodes a small JSON body into a struct, and the acknowledgement deletes the row

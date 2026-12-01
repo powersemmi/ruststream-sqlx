@@ -6,7 +6,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The outbox as a plugin, a tracked publish from outside a handler over `MemoryBroker` on
 //! Postgres, the way an HTTP endpoint publishes. With no outbox the message goes straight to the
