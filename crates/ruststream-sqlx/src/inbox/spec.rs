@@ -134,7 +134,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Advisory, Form
+    Advisory,
+    Form
 );
 setting!(
     /// Payload mode: set by [`InboxSpec::payload`](crate::InboxSpec::payload).
@@ -191,7 +192,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Payload, Message
+    Payload,
+    Message
 );
 setting!(
     /// The partition key: set by [`InboxSpec::partition_key`](crate::InboxSpec::partition_key).
@@ -255,7 +257,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Key, Key
+    Key,
+    Key
 );
 setting!(
     /// The attempt count: set by [`InboxSpec::attempt`](crate::InboxSpec::attempt).
@@ -320,7 +323,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Attempt, Attempt
+    Attempt,
+    Attempt
 );
 setting!(
     /// The attempt count of a field sqlx converts from the column's `Decoded`
@@ -399,7 +403,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Headers, Headers
+    Headers,
+    Headers
 );
 setting!(
     /// The delivery's headers, built from the row's header fields: set by
@@ -464,7 +469,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    HeaderFields, Headers
+    HeaderFields,
+    Headers
 );
 setting!(
     /// The time a retried row is due, in `Time`: set by
@@ -637,7 +643,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Fifo, Fifo
+    Fifo,
+    Fifo
 );
 setting!(
     /// The clock the table reads now from, a [`TimeSource`](crate::TimeSource): set by
@@ -848,7 +855,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Claim, OwnClaim
+        Claim,
+        OwnClaim
     );
     setting!(
         /// The service's own [`Fetch`](crate::Fetch): set by
@@ -917,7 +925,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Fetch, OwnFetch
+        Fetch,
+        OwnFetch
     );
     setting!(
         /// The service's own [`Ack`](crate::Ack): set by
@@ -988,7 +997,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Ack, OwnAck
+        Ack,
+        OwnAck
     );
     setting!(
         /// The service's own [`Retry`](crate::Retry): set by
@@ -1055,7 +1065,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Retry, OwnRetry
+        Retry,
+        OwnRetry
     );
     setting!(
         /// The service's own [`RetryAfter`](crate::RetryAfter): set by
@@ -1134,7 +1145,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        RetryAfter, OwnRetryAfter
+        RetryAfter,
+        OwnRetryAfter
     );
     setting!(
         /// The service's own [`Discard`](crate::Discard): set by
@@ -1204,7 +1216,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Discard, OwnDiscard
+        Discard,
+        OwnDiscard
     );
     setting!(
         /// The service's own [`DeadLetter`](crate::DeadLetter): set by
@@ -1280,7 +1293,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        DeadLetter, OwnDeadLetter
+        DeadLetter,
+        OwnDeadLetter
     );
     setting!(
         /// The service's own [`Extend`](crate::Extend): set by
@@ -1359,7 +1373,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Extend, OwnExtend
+        Extend,
+        OwnExtend
     );
     setting!(
         /// The service's own [`Lock`](crate::Lock): set by
@@ -1437,7 +1452,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Lock, OwnLock
+        Lock,
+        OwnLock
     );
     setting!(
         /// The service's own [`Unlock`](crate::Unlock): set by
@@ -1515,7 +1531,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Unlock, OwnUnlock
+        Unlock,
+        OwnUnlock
     );
 }
 

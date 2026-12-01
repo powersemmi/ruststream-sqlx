@@ -9,8 +9,9 @@ error[E0277]: `LISTEN/NOTIFY` is Postgres's: `sqlx::MySql` has no notifications
 note: required by a bound in `SqlxBroker::<DB, D>::listen_notify`
  --> src/inbox/broker.rs
   |
+  | impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
+...
   |     pub fn listen_notify(mut self) -> Self
-  |            ------------- required by a bound in this associated function
   |     where
   |         DB: Notifies,
   |             ^^^^^^^^ required by this bound in `SqlxBroker::<DB, D>::listen_notify`
