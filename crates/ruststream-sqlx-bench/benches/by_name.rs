@@ -6,7 +6,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! A by-name subscription on Postgres: `#[subscriber("jobs")]` on a broker whose route leads the
 //! name into a row lock table. The subscription reads the rows by the columns their roles name,

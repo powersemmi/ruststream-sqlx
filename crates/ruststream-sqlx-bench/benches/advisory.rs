@@ -6,7 +6,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The advisory lock form on Postgres, one delivery at a time: the claim finds a row whose key
 //! nobody holds, the connection takes the lock on the key and the row, the handler decodes a

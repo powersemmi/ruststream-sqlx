@@ -6,7 +6,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The outbox as a plugin, a tracked delivery over `MemoryBroker` on Postgres: the table holds an
 //! unprocessed record per message, and each message carries its record's id in a header. With no
