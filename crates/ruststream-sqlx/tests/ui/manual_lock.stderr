@@ -17,6 +17,8 @@ help: the following other types implement trait `LockWithUnlock`
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -39,6 +41,8 @@ help: the following other types implement trait `LockInAdvisory`
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -61,5 +65,7 @@ help: the following other types implement trait `LockInAdvisory`
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`

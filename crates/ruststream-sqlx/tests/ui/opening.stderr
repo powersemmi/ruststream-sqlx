@@ -169,8 +169,9 @@ help: `BuiltIn<sqlx::Sqlite>` implements trait `ruststream_sqlx::ruststream_sqlx
 note: required by a bound in `SqlxBroker::<DB, D>::route`
   --> src/inbox/broker.rs
    |
+   | impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
+...
    |     pub fn route<Row>(mut self, name: impl Into<Cow<'static, str>>) -> Self
-   |            ----- required by a bound in this associated function
 ...
    |         D: Opens<Row::Opening>,
    |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `SqlxBroker::<DB, D>::route`
