@@ -94,7 +94,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    Headers, Headers
+    Headers,
+    Headers
 );
 setting!(
     /// The time a record was processed, which the database's clock writes: set by
@@ -163,7 +164,8 @@ setting!(
     /// # }
     /// # fn main() {}
     /// ```
-    ProcessedAt, ProcessedAt
+    ProcessedAt,
+    ProcessedAt
 );
 
 /// The events a record runs itself instead of the crate's default, each set by
@@ -248,7 +250,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Fetch, OwnFetch
+        Fetch,
+        OwnFetch
     );
     setting!(
         /// The mark of an acknowledged record: [`outbox::Ack`](crate::outbox::Ack).
@@ -328,7 +331,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Ack, OwnAck
+        Ack,
+        OwnAck
     );
     setting!(
         /// What a retried record runs: [`outbox::Retry`](crate::outbox::Retry).
@@ -405,7 +409,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Retry, OwnRetry
+        Retry,
+        OwnRetry
     );
     setting!(
         /// The mark of a dropped record: [`outbox::Discard`](crate::outbox::Discard).
@@ -485,7 +490,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Discard, OwnDiscard
+        Discard,
+        OwnDiscard
     );
     setting!(
         /// The selection of the unprocessed records at startup:
@@ -562,7 +568,8 @@ pub mod own {
         /// # }
         /// # fn main() {}
         /// ```
-        Recover, OwnRecover
+        Recover,
+        OwnRecover
     );
 }
 

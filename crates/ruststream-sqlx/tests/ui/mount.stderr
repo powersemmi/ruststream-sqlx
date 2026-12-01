@@ -22,8 +22,9 @@ help: the trait `PayloadRow` is implemented for `Unacked`
 note: required by a bound in `SqlxBroker::<DB, D>::route`
   --> src/inbox/broker.rs
    |
+   | impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
+...
    |     pub fn route<Row>(mut self, name: impl Into<Cow<'static, str>>) -> Self
-   |            ----- required by a bound in this associated function
    |     where
    |         Row: Publish<DB> + Events<DB> + PayloadRow,
    |                                         ^^^^^^^^^^ required by this bound in `SqlxBroker::<DB, D>::route`

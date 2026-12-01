@@ -17,6 +17,8 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::Advisory>>` is not implemented
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -39,6 +41,8 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::Attempt>>` is not implemented 
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -61,6 +65,8 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::own::Ack>>` is not implemented
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -82,8 +88,9 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::Advisory>>` is not implemented
 note: required by a bound in `InboxSpec::<Settings>::advisory`
   --> src/inbox/spec/builder.rs
    |
+   | impl<Settings> InboxSpec<Settings> {
+...
    |     pub const fn advisory(
-   |                  -------- required by a bound in this associated function
 ...
    |         <Settings as Push<Advisory>>::Out: Declaration,
    |                                            ^^^^^^^^^^^ required by this bound in `InboxSpec::<Settings>::advisory`
@@ -106,8 +113,9 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::Attempt>>` is not implemented 
 note: required by a bound in `InboxSpec::<Settings>::attempt`
   --> src/inbox/spec/builder.rs
    |
+   | impl<Settings> InboxSpec<Settings> {
+...
    |     pub const fn attempt(
-   |                  ------- required by a bound in this associated function
 ...
    |         <Settings as Push<Attempt>>::Out: Declaration,
    |                                           ^^^^^^^^^^^ required by this bound in `InboxSpec::<Settings>::attempt`
@@ -130,8 +138,9 @@ help: the trait `Merge<Set<ruststream_sqlx::spec::own::Ack>>` is not implemented
 note: required by a bound in `InboxSpec::<Settings>::own`
   --> src/inbox/spec/builder.rs
    |
+   | impl<Settings> InboxSpec<Settings> {
+...
    |     pub const fn own<Event: OwnEvent>(self) -> InboxSpec<<Settings as Push<Event>>::Out>
-   |                  --- required by a bound in this associated function
 ...
    |         <Settings as Push<Event>>::Out: Declaration,
    |                                         ^^^^^^^^^^^ required by this bound in `InboxSpec::<Settings>::own`

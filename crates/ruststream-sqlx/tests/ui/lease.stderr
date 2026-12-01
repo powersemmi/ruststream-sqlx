@@ -19,6 +19,8 @@ help: the following other types implement trait `LeaseOnServiceClock`
 note: required by a bound in `ruststream_sqlx::InboxTable::Table`
   --> src/inbox/spec/builder.rs
    |
+   | pub trait InboxTable: Sized + Send + Sync + 'static {
+...
    |     type Table: Valid;
    |                 ^^^^^ required by this bound in `InboxTable::Table`
 
@@ -37,8 +39,9 @@ help: the trait `LeaseRow` is not implemented for `Locked`
 note: required by a bound in `InboxQueue::<Row>::lease`
   --> src/inbox/queue.rs
    |
+   | impl<Row> InboxQueue<Row> {
+...
    |     pub const fn lease(mut self, lease: Duration) -> Self
-   |                  ----- required by a bound in this associated function
    |     where
    |         Row: LeaseRow,
    |              ^^^^^^^^ required by this bound in `InboxQueue::<Row>::lease`

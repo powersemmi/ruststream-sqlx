@@ -8,7 +8,14 @@ all-features = true
 [advisories]
 yanked = "deny"
 
-ignore = []
+ignore = [
+    # chrono is unmaintained and has no safe replacement release; sqlx and the outbox's timestamp
+    # columns expose its types.
+    "RUSTSEC-2026-0543",
+    # libsqlite3-sys 0.37 is pinned by sqlx-sqlite (0.9.0 and 0.9.1). The advisory needs a crafted
+    # -wal file, i.e. local access to the database file; the Postgres and MySQL paths do not use it.
+    "RUSTSEC-2026-0459",
+]
 
 [licenses]
 # Apache-2.0/MIT-compatible permissive licenses only.
