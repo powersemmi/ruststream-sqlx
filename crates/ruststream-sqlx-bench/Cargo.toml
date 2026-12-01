@@ -27,7 +27,7 @@ testing = ["ruststream-sqlx/testing"]
 [dev-dependencies]
 # The code-cost benchmarks: callgrind and DHAT through gungraun, at the release the family pins.
 # `just bench-code` installs the runner of the same release.
-gungraun = "=0.20.0"
+gungraun = "=0.20.1"
 ruststream-sqlx = { path = "../ruststream-sqlx", features = [
     "inbox",
     "outbox",
