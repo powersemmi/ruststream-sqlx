@@ -312,8 +312,13 @@ fn header_map_cost() -> u64 {
 
 /// Allocations per message to publish `MESSAGES` messages to `plain` through `publisher`, after
 /// `WARMUP` of them, each while `subscriber` waits on its interval with nothing to claim: the
-/// publish wakes it, and it claims and acknowledges the row outside the measure.
-async fn publish_waking<Live, Subscription>(publisher: &Live, subscriber: &mut Subscription) -> u64
+/// publish wakes it, and it claims and acknowledges the row outside the measure. `pool` is the
+/// broker's one connection, which the subscription's empty claim holds until it reaches its wait.
+async fn publish_waking<Live, Subscription>(
+    pool: &PgPool,
+    publisher: &Live,
+    subscriber: &mut Subscription,
+) -> u64
 where
     Live: Publisher<Payload = Lend, Options = ()>,
     Subscription: Subscriber<Error = SqlxBrokerError>,
@@ -321,10 +326,22 @@ where
     let mut deliveries = pin!(subscriber.stream());
     let mut cost = 0;
     for message in 0..WARMUP + MESSAGES {
-        assert!(
-            timeout(PARK, deliveries.next()).await.is_err(),
-            "the subscription finds nothing and waits"
-        );
+        // The subscription waits once its empty claim gave the connection back; a stand a network
+        // away keeps the claim in flight longer than one `PARK`.
+        let parked = async {
+            loop {
+                assert!(
+                    timeout(PARK, deliveries.next()).await.is_err(),
+                    "the subscription finds nothing and waits"
+                );
+                if pool.num_idle() == 1 {
+                    break;
+                }
+            }
+        };
+        timeout(WOKEN, parked)
+            .await
+            .expect("the empty claim gives the connection back");
         let start = blocks();
         publisher
             .publish(OutgoingMessage::new("plain", b"\x01"), None)
@@ -621,8 +638,8 @@ async fn assert_wake_ups(pool: &PgPool, fills: &PgPool) {
         .subscribe(&waking)
         .await
         .expect("the subscription opens");
-    let repository_waking = publish_waking(&repository, &mut subscriber).await;
-    let routed_waking = publish_waking(&routed, &mut subscriber).await;
+    let repository_waking = publish_waking(pool, &repository, &mut subscriber).await;
+    let routed_waking = publish_waking(pool, &routed, &mut subscriber).await;
     dhat::assert_eq!(repository_waking, repository_alone);
     dhat::assert_eq!(routed_waking, routed_alone);
     drop(subscriber);
