@@ -165,6 +165,15 @@ impl Lease for AnyDialect {
         self.lease.lease_claim(spec, shape)
     }
 
+    fn lease_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.lease.lease_claim_on(spec, shape, version)
+    }
+
     fn extend(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> {
         self.lease.extend(spec)
     }
@@ -227,6 +236,18 @@ impl RowLock for AnyDialect {
                 })
             },
             |dialect| dialect.lock_claim(spec, shape),
+        )
+    }
+
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.row_lock.map_or_else(
+            || self.lock_claim(spec, shape),
+            |dialect| dialect.lock_claim_on(spec, shape, version),
         )
     }
 }

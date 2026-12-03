@@ -18,6 +18,9 @@ pub(super) enum Condition {
     InGroup,
     /// The row's time has come.
     Due,
+    /// The row's time has come, written so the server cannot seek the index by it: a scan of the
+    /// group's rows then ends inside the group, not on the first row past it.
+    DueUnseekable,
     /// The row carries no finish mark.
     Unfinished,
     /// No lease holds the row.
@@ -29,7 +32,7 @@ impl Condition {
     fn role(self) -> Role {
         match self {
             Self::InGroup => Role::Group,
-            Self::Due => Role::RetryAfter,
+            Self::Due | Self::DueUnseekable => Role::RetryAfter,
             Self::Unfinished => Role::ProcessedAt,
             Self::Free => Role::LockedUntil,
         }
@@ -43,6 +46,27 @@ pub(super) const CLAIMABLE: [Condition; 4] = [
     Condition::Unfinished,
     Condition::Free,
 ];
+
+/// What a row meets to be claimed, with a due time the server cannot seek by: the claim reads its
+/// group by the group alone.
+#[cfg(feature = "mysql")]
+const CLAIMABLE_BY_GROUP: [Condition; 4] = [
+    Condition::InGroup,
+    Condition::DueUnseekable,
+    Condition::Unfinished,
+    Condition::Free,
+];
+
+/// How a claim of many rows lets the server seek the claim order's index.
+#[cfg(feature = "mysql")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seek {
+    /// By the group and the due time: the scan ends at the first row past the due ones.
+    Range,
+    /// By the group alone: the scan ends at the last row of the group, the rows not yet due
+    /// included.
+    Group,
+}
 
 impl<D> SqlWriter<'_, D>
 where
@@ -85,6 +109,12 @@ where
             match condition {
                 Condition::InGroup => self.ident(column.name()).push(" = ").param(Param::Group),
                 Condition::Due => self.ident(column.name()).push(" <= ").now(spec),
+                Condition::DueUnseekable => self
+                    .push("(")
+                    .ident(column.name())
+                    .push(" <= ")
+                    .now(spec)
+                    .push(") IS TRUE"),
                 Condition::Unfinished => self.ident(column.name()).push(" IS NULL"),
                 Condition::Free => self.lease_free(column.name()),
             };
@@ -107,6 +137,16 @@ where
     /// head alone, while it is due and free, and in the lease form while no row of the group holds
     /// a lease.
     pub(super) fn claimed_rows(&mut self, spec: &TableSpec<'_>, lock: &str) -> &mut Self {
+        self.claimed_rows_meeting(spec, &CLAIMABLE, lock)
+    }
+
+    /// [`claimed_rows`](Self::claimed_rows), the rows of a claim of many meeting `claimable`.
+    fn claimed_rows_meeting(
+        &mut self,
+        spec: &TableSpec<'_>,
+        claimable: &[Condition],
+        lock: &str,
+    ) -> &mut Self {
         let id = spec.id().name();
         self.push(" FROM ").table(spec);
         if spec.is_fifo() {
@@ -125,7 +165,7 @@ where
                 .taking_conditions(spec)
                 .group_free(spec);
         } else {
-            self.claimable(spec)
+            self.conditions(spec, claimable, " WHERE ")
                 .claim_order(spec, id)
                 .push(" LIMIT ")
                 .param(Param::Limit);
@@ -145,5 +185,23 @@ where
         self.push("SELECT ")
             .claimed_columns(spec, shape)
             .claimed_rows(spec, lock)
+    }
+
+    /// [`claim`](Self::claim), seeking the claim order's index as `seek` says.
+    #[cfg(feature = "mysql")]
+    pub(crate) fn claim_seeking(
+        &mut self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        lock: &str,
+        seek: Seek,
+    ) -> &mut Self {
+        let claimable = match seek {
+            Seek::Range => &CLAIMABLE,
+            Seek::Group => &CLAIMABLE_BY_GROUP,
+        };
+        self.push("SELECT ")
+            .claimed_columns(spec, shape)
+            .claimed_rows_meeting(spec, claimable, lock)
     }
 }

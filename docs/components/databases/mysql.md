@@ -26,6 +26,9 @@ The [advisory lock form](../forms/advisory.md) takes `GET_LOCK`, whose names hol
 Index a table's claim order: `(group, priority, retry_after, id)`, for the columns the table has.
 A row lock or lease claim locks every row of its group that it reads before sorting them.
 Without that index a claim held for a handler keeps the rest of its group from other claims, and in the row lock form the rows of a partition key go into work out of order.
+On MariaDB a claim reads its group by the group alone, because MariaDB's locking read also locks the first row past the rows it read, the head of the next group.
+So on MariaDB a claim that finds fewer due rows than it asks for also reads the rows of its group that are not due yet.
+With 200 000 deferred rows in one group such a claim takes about 18 ms instead of 0.3 ms; MySQL reads only the due rows.
 In a table with FIFO groups a claim first locks the unfinished rows of its group until its transaction ends, and the same index keeps that read to the group's own rows.
 A row lock table with FIFO groups that declares `serializable` stops its subscription when it opens, with `SqlxBrokerError::Dialect`: at that level InnoDB locks every row a read touches, and a claim would wait for the group's row in work.
 

@@ -31,6 +31,38 @@ fn the_row_lock_claim_skips_locked_rows() -> Result<(), StatementError> {
     Ok(())
 }
 
+/// The versions the two servers report.
+const MYSQL_VERSION: &str = "8.0.40";
+const MARIADB_VERSION: &str = "10.6.21-MariaDB-ubu2004";
+
+#[test]
+fn on_mariadb_the_row_lock_claim_reads_its_group_by_the_group_alone() -> Result<(), StatementError>
+{
+    let claim = MySql.lock_claim_on(&EMAILS, ClaimShape::Rows, MARIADB_VERSION)?;
+    assert_eq!(
+        claim.sql(),
+        "SELECT `job_id`, `name`, `priority`, `retry_after`, `attempt`, `processed_at`, `payload` FROM `app`.`email_jobs` WHERE `name` = ? AND (`retry_after` <= ?) IS TRUE AND `processed_at` IS NULL ORDER BY `priority`, `retry_after`, `job_id` LIMIT ? FOR UPDATE SKIP LOCKED",
+    );
+    assert_eq!(claim.params(), [Param::Group, Param::Now, Param::Limit]);
+    // MySQL keeps the claim `lock_claim` builds, and so does a MariaDB table without groups.
+    assert_eq!(
+        MySql.lock_claim_on(&EMAILS, ClaimShape::Rows, MYSQL_VERSION)?,
+        MySql.lock_claim(&EMAILS, ClaimShape::Rows)?
+    );
+    let ungrouped = TableSpec::new("jobs", Column::new("job_id"), Form::RowLock)
+        .retry_after(Column::new("retry_after"))
+        .payload(Column::new("payload"));
+    assert_eq!(
+        MySql.lock_claim_on(&ungrouped, ClaimShape::Rows, MARIADB_VERSION)?,
+        MySql.lock_claim(&ungrouped, ClaimShape::Rows)?
+    );
+    assert_eq!(
+        MySql.lock_claim_on(&LEASED, ClaimShape::Rows, MARIADB_VERSION),
+        MySql.lock_claim(&LEASED, ClaimShape::Rows)
+    );
+    Ok(())
+}
+
 #[test]
 fn a_claim_of_ids_or_roles_selects_only_those_columns() -> Result<(), StatementError> {
     let ids = MySql.lock_claim(&EMAILS, ClaimShape::Ids)?;

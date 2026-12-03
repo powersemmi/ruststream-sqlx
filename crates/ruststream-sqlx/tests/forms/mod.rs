@@ -15,5 +15,6 @@ mod batches;
 mod claims;
 mod concurrency;
 mod fifo;
+mod groups;
 mod lease;
 mod shutdown;

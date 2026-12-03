@@ -147,4 +147,55 @@ pub trait RowLock: Dialect {
         spec: &TableSpec<'_>,
         shape: ClaimShape,
     ) -> Result<Statement, StatementError>;
+
+    /// The claim [`lock_claim`](Self::lock_claim) builds, for the server that reported `version`
+    /// to the query [`server_version`](Dialect::server_version) gives.
+    ///
+    /// A subscription prepares this claim when it opens, once the server has answered. A dialect
+    /// whose servers lock rows differently builds a claim per server here; the others keep
+    /// [`lock_claim`](Self::lock_claim), which this method returns unless a dialect overrides it.
+    /// [`MySql`](crate::MySql) builds MariaDB a claim that reads its group by the group alone.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`lock_claim`](Self::lock_claim).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream_sqlx_dialect::{
+    ///     ClaimShape, Column, Form, MySql, RowLock, Statement, StatementError, TableSpec,
+    /// };
+    ///
+    /// // The email queue as `#[derive(Inbox)]` describes it: a group per name, rows due by
+    /// // `retry_after`.
+    /// const EMAILS: TableSpec<'static> =
+    ///     TableSpec::new("email_jobs", Column::new("job_id"), Form::RowLock)
+    ///         .group(Column::new("name"))
+    ///         .retry_after(Column::new("retry_after"))
+    ///         .payload(Column::new("payload"));
+    ///
+    /// // What a subscription prepares once its server has reported its version.
+    /// fn claim(dialect: &impl RowLock, version: &str) -> Result<Statement, StatementError> {
+    ///     dialect.lock_claim_on(&EMAILS, ClaimShape::Rows, version)
+    /// }
+    ///
+    /// fn main() -> Result<(), StatementError> {
+    ///     // MySQL reads a group by its name and due time, MariaDB by its name alone.
+    ///     let on_mysql = claim(&MySql, "8.0.40")?;
+    ///     let on_mariadb = claim(&MySql, "10.6.21-MariaDB")?;
+    ///     assert_eq!(on_mysql, MySql.lock_claim(&EMAILS, ClaimShape::Rows)?);
+    ///     assert_ne!(on_mariadb, on_mysql);
+    ///     Ok(())
+    /// }
+    /// ```
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        let _ = version;
+        self.lock_claim(spec, shape)
+    }
 }
