@@ -110,6 +110,25 @@ impl FormDialect {
         }
     }
 
+    /// The claim of `spec` in `shape` on the server that reported `version`, built by the trait
+    /// of the table's form; in the advisory lock form, [`claim`](Self::claim)'s.
+    ///
+    /// # Errors
+    ///
+    /// The dialect's refusal.
+    pub(crate) fn claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        match self {
+            Self::RowLock(dialect) => dialect.lock_claim_on(spec, shape, version),
+            Self::Lease(dialect) => dialect.lease_claim_on(spec, shape, version),
+            Self::Advisory(dialect) => dialect.advisory_claim(spec),
+        }
+    }
+
     /// The statement that opens a claim's transaction of `spec`'s table in place of `BEGIN`,
     /// where the dialect names one: the row lock claim's opens at the table's opening, the lease
     /// claim's as the lease form opens it. The advisory claim selects its candidates outside any

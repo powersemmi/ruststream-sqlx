@@ -18,6 +18,8 @@ mod settle;
 
 pub(crate) use advisory::Probe;
 pub(crate) use built_in::BuiltIn;
+#[cfg(feature = "mysql")]
+pub(crate) use claim::Seek;
 pub(crate) use outbox::OutboxWriter;
 
 /// One statement being written: the SQL text, and the parameters its placeholders bind so far.

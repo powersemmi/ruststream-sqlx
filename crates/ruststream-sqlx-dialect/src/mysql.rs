@@ -9,11 +9,12 @@ use crate::insert::{Placeholder, Spelling, quote_into};
 use crate::lease::Lease;
 use crate::opening::{Isolation, Opening, Opens, level};
 use crate::outbox::OutboxDialect;
+use crate::role::Role;
 use crate::row_lock::RowLock;
 use crate::spec::TableSpec;
 use crate::statement::{ClaimShape, NameLimit, Param, Statement, StatementError};
 use crate::table_name::TableName;
-use crate::writer::{BuiltIn, OutboxWriter, Probe, SqlWriter};
+use crate::writer::{BuiltIn, OutboxWriter, Probe, Seek, SqlWriter};
 
 /// How MySQL reads the current time: UTC to the microsecond, fixed when the statement starts, so
 /// it does not follow the session's time zone.
@@ -95,6 +96,15 @@ pub(crate) const SPELLING: Spelling = Spelling {
 /// transaction; the row and mixed formats accept them. A row lock table that names a level opens
 /// its claims at it, any of the four, READ UNCOMMITTED included; REPEATABLE READ and SERIALIZABLE
 /// bring the gap locks back.
+///
+/// The claim of a table with groups depends on the server
+/// ([`lock_claim_on`](RowLock::lock_claim_on), [`lease_claim_on`](Lease::lease_claim_on)). On
+/// MySQL it reads the index of the claim order up to the first row of its group not yet due. On
+/// MariaDB it reads its group by the group alone: MariaDB's locking read also locks the first row
+/// past the rows it read, which would be the head of the next group, and the next group's claim
+/// would pass over it. So on MariaDB a claim that finds fewer due rows than it asks for also reads
+/// the rows of its group that are not due yet, and a group with many deferred rows makes such a
+/// claim slower.
 ///
 /// In the advisory lock form a row's key is the text `CONCAT_WS` renders from the key's parts, a
 /// column without a value skipped. A session lock (`GET_LOCK`) holds the row, named by the table's
@@ -366,6 +376,18 @@ impl RowLock for MySql {
         sql.claim(spec, shape, LOCK);
         Ok(sql.finish())
     }
+
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.locked(spec, "lock_claim")?;
+        let mut sql = SqlWriter::new(self);
+        sql.claim_seeking(spec, shape, LOCK, seek(spec, version));
+        Ok(sql.finish())
+    }
 }
 
 impl Advisory for MySql {
@@ -404,6 +426,18 @@ impl Lease for MySql {
         Ok(sql.finish())
     }
 
+    fn lease_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.leased(spec, "lease_claim")?;
+        let mut sql = SqlWriter::new(self);
+        sql.claim_seeking(spec, shape, LOCK, seek(spec, version));
+        Ok(sql.finish())
+    }
+
     fn extend(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> {
         self.extend_statement(spec)
     }
@@ -418,6 +452,22 @@ impl Lease for MySql {
 
     fn begin_lease_claim(&self) -> Option<&'static str> {
         Some(BEGIN_CLAIM)
+    }
+}
+
+/// How a claim of `spec`'s table on the server that reported `version` seeks the claim order's
+/// index.
+///
+/// Why the server decides, at run time: MariaDB's locking read keeps a lock on the first record
+/// past the range it scanned, which in the index `(group, retry_after, id)` is the head of the
+/// next group, and a claim of that group then passes over its own head. MySQL takes no such lock.
+/// So on MariaDB a claim of a group seeks by the group alone, and its scan ends inside the group;
+/// MySQL, and a table without groups, keep the range, which stops at the first row not yet due.
+fn seek(spec: &TableSpec<'_>, version: &str) -> Seek {
+    if is_mariadb(version) && spec.column(Role::Group).is_some() {
+        Seek::Group
+    } else {
+        Seek::Range
     }
 }
 

@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use ruststream_sqlx_dialect::{Dialect, StatementError, TableSpec};
+use ruststream_sqlx_dialect::{ClaimShape, StatementError, TableSpec};
 use sqlx::Pool;
 
 use crate::inbox::FormDialect;
 use crate::inbox::broker::Shared;
 use crate::inbox::database::QueueDatabase;
-use crate::inbox::engine::{Prepared, Stmt};
+use crate::inbox::engine::{Prepared, intern};
 use crate::inbox::error::SqlxBrokerError;
 #[cfg(feature = "testing")]
 use crate::inbox::testing::{cancelled, off_clock};
@@ -70,36 +70,41 @@ impl Unchecked {
 
 /// The startup check: on one connection of the pool, the server's version where the dialect `form`
 /// shows asks for it, then each of `prepared`'s statements prepared, off a paused clock where the
-/// connection runs in process.
+/// connection runs in process. The claim the crate builds in `claim`'s shape is built again for
+/// the server that answered, and the statements come back with it.
 pub(super) async fn check<DB: QueueDatabase>(
     shared: &Arc<Shared<DB>>,
     form: &FormDialect,
     spec: &TableSpec<'static>,
+    claim: Option<ClaimShape>,
     prepared: &Prepared,
-) -> Result<(), Unchecked> {
+) -> Result<Prepared, Unchecked> {
     #[cfg(feature = "testing")]
     if shared.harness.in_process() {
         let shared = Arc::clone(shared);
         let form = form.clone();
-        let spec = *spec;
-        let statements: Vec<Stmt> = prepared.statements().collect();
-        return off_clock(async move {
-            verify(&shared.pool, form.dialect(), &spec, statements.into_iter()).await
-        })
+        let (spec, prepared) = (*spec, *prepared);
+        return off_clock(
+            async move { verify(&shared.pool, &form, &spec, claim, &prepared).await },
+        )
         .await
         .unwrap_or_else(|| Err(Unchecked::Acquire(cancelled())));
     }
-    verify(&shared.pool, form.dialect(), spec, prepared.statements()).await
+    verify(&shared.pool, form, spec, claim, prepared).await
 }
 
-/// Checks the server's version against `dialect`'s floor for `spec`, where the dialect has one,
-/// then prepares each of `statements`, on one connection of `pool`.
+/// Checks the server's version against the floor for `spec` of the dialect `form` shows, where
+/// the dialect has one, and builds the claim in `claim`'s shape for that server; then prepares
+/// each of `prepared`'s statements, on one connection of `pool`.
 async fn verify<DB: QueueDatabase>(
     pool: &Pool<DB>,
-    dialect: &dyn Dialect,
+    form: &FormDialect,
     spec: &TableSpec<'_>,
-    statements: impl Iterator<Item = Stmt>,
-) -> Result<(), Unchecked> {
+    claim: Option<ClaimShape>,
+    prepared: &Prepared,
+) -> Result<Prepared, Unchecked> {
+    let mut prepared = *prepared;
+    let dialect = form.dialect();
     let mut conn = pool.acquire().await.map_err(Unchecked::Acquire)?;
     if let Some(query) = dialect.server_version() {
         let version = DB::fetch_text(&mut conn, query)
@@ -108,11 +113,17 @@ async fn verify<DB: QueueDatabase>(
         dialect
             .check_server(spec, &version)
             .map_err(Unchecked::Server)?;
+        if let Some(shape) = claim {
+            let statement = form
+                .claim_on(spec, shape, &version)
+                .map_err(Unchecked::Server)?;
+            prepared.claim = Some(intern(&statement));
+        }
     }
-    for statement in statements {
+    for statement in prepared.statements() {
         DB::prepare(&mut conn, statement.sql)
             .await
             .map_err(|source| Unchecked::Statement(statement.sql, source))?;
     }
-    Ok(())
+    Ok(prepared)
 }

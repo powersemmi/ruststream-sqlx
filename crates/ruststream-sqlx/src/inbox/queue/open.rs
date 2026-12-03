@@ -177,7 +177,10 @@ where
     // A table without groups is one queue, whatever name the subscription gives it.
     let group = description.spec.column(Role::Group).map(|_| name);
     let registration = Registration::take(shared, table_name, group, name, row)?;
-    check(shared, form, &description.spec, &prepared)
+    // The claim is the crate's unless the service writes its own, and the server that answers
+    // picks its final text.
+    let claim = (!description.shape.custom_claim).then_some(description.claim);
+    let prepared = check(shared, form, &description.spec, claim, &prepared)
         .await
         .map_err(|unchecked| unchecked.named(name, &table, row))?;
     // Listened before the first claim, so a row announced after it still wakes the subscription.

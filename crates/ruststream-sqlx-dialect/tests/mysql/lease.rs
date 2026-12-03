@@ -34,6 +34,29 @@ fn the_lease_claim_selects_and_each_row_is_stamped() -> Result<(), StatementErro
 }
 
 #[test]
+fn on_mariadb_the_lease_claim_reads_its_group_by_the_group_alone() -> Result<(), StatementError> {
+    let claim = MySql.lease_claim_on(&LEASED, ClaimShape::Ids, "11.8.2-MariaDB")?;
+    assert_eq!(
+        claim.sql(),
+        "SELECT `job_id` FROM `app`.`email_jobs` WHERE `name` = ? AND (`retry_after` <= ?) IS TRUE AND (`locked_until` IS NULL OR `locked_until` <= ?) ORDER BY `retry_after`, `job_id` LIMIT ? FOR UPDATE SKIP LOCKED",
+    );
+    assert_eq!(
+        claim.params(),
+        [Param::Group, Param::Now, Param::LeaseNow, Param::Limit]
+    );
+    assert_eq!(
+        MySql.lease_claim_on(&LEASED, ClaimShape::Ids, "8.4.3")?,
+        MySql.lease_claim(&LEASED, ClaimShape::Ids)?
+    );
+    // A FIFO group's claim takes the group's head by id, which ends no scan past the group.
+    assert_eq!(
+        MySql.lease_claim_on(&LEASED_LEDGER, ClaimShape::Rows, "11.8.2-MariaDB")?,
+        MySql.lease_claim(&LEASED_LEDGER, ClaimShape::Rows)?
+    );
+    Ok(())
+}
+
+#[test]
 fn a_lease_claim_of_ids_or_roles_is_the_same_select() -> Result<(), StatementError> {
     let ids = MySql.lease_claim(&LEASED, ClaimShape::Ids)?;
     assert_eq!(

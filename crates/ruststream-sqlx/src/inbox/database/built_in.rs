@@ -269,6 +269,15 @@ impl<DB: BuiltInDialect> Lease for BuiltIn<DB> {
         self.0.lease_claim(spec, shape)
     }
 
+    fn lease_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.0.lease_claim_on(spec, shape, version)
+    }
+
     fn extend(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> {
         self.0.extend(spec)
     }
@@ -321,6 +330,15 @@ impl RowLock for BuiltIn<Postgres> {
     ) -> Result<Statement, StatementError> {
         self.0.lock_claim(spec, shape)
     }
+
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.0.lock_claim_on(spec, shape, version)
+    }
 }
 
 #[cfg(feature = "mysql")]
@@ -332,6 +350,15 @@ impl RowLock for BuiltIn<MySql> {
     ) -> Result<Statement, StatementError> {
         self.0.lock_claim(spec, shape)
     }
+
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.0.lock_claim_on(spec, shape, version)
+    }
 }
 
 #[cfg(feature = "any")]
@@ -342,6 +369,15 @@ impl RowLock for BuiltIn<Any> {
         shape: ClaimShape,
     ) -> Result<Statement, StatementError> {
         self.0.lock_claim(spec, shape)
+    }
+
+    fn lock_claim_on(
+        &self,
+        spec: &TableSpec<'_>,
+        shape: ClaimShape,
+        version: &str,
+    ) -> Result<Statement, StatementError> {
+        self.0.lock_claim_on(spec, shape, version)
     }
 }
 
