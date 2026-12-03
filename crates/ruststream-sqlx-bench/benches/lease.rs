@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The lease form on Postgres, one delivery at a time: the claim writes a lease into a row and
 //! commits, the handler decodes a small JSON body into a struct with no transaction open, and the

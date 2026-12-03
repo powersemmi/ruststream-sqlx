@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The outbox as a plugin, a full tracked round trip over `MemoryBroker` on Postgres: a relay
 //! answers each command with a reply, and a sink consumes the reply. Three variants of the same

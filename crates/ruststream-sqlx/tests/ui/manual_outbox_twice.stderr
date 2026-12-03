@@ -17,6 +17,8 @@ help: the trait `Merge<Set<ruststream_sqlx::outbox::spec::ProcessedAt>>` is not 
 note: required by a bound in `ruststream_sqlx::OutboxTable::Table`
   --> src/outbox/spec/builder.rs
    |
+   | pub trait OutboxTable: Sized + Send + Sync + Unpin + 'static {
+...
    |     type Table: Described;
    |                 ^^^^^^^^^ required by this bound in `OutboxTable::Table`
 
@@ -39,6 +41,8 @@ help: the trait `Merge<Set<ruststream_sqlx::outbox::spec::own::Ack>>` is not imp
 note: required by a bound in `ruststream_sqlx::OutboxTable::Table`
   --> src/outbox/spec/builder.rs
    |
+   | pub trait OutboxTable: Sized + Send + Sync + Unpin + 'static {
+...
    |     type Table: Described;
    |                 ^^^^^^^^^ required by this bound in `OutboxTable::Table`
 
@@ -60,8 +64,9 @@ help: the trait `Merge<Set<ruststream_sqlx::outbox::spec::ProcessedAt>>` is not 
 note: required by a bound in `OutboxSpec::<Settings>::processed_at`
   --> src/outbox/spec/builder.rs
    |
+   | impl<Settings> OutboxSpec<Settings> {
+...
    |     pub const fn processed_at(
-   |                  ------------ required by a bound in this associated function
 ...
    |         <Settings as Push<ProcessedAt>>::Out: Declaration,
    |                                               ^^^^^^^^^^^ required by this bound in `OutboxSpec::<Settings>::processed_at`
@@ -84,8 +89,9 @@ help: the trait `Merge<Set<ruststream_sqlx::outbox::spec::own::Ack>>` is not imp
 note: required by a bound in `OutboxSpec::<Settings>::own`
   --> src/outbox/spec/builder.rs
    |
+   | impl<Settings> OutboxSpec<Settings> {
+...
    |     pub const fn own<Event: OwnEvent>(self) -> OutboxSpec<<Settings as Push<Event>>::Out>
-   |                  --- required by a bound in this associated function
 ...
    |         <Settings as Push<Event>>::Out: Declaration,
    |                                         ^^^^^^^^^^^ required by this bound in `OutboxSpec::<Settings>::own`

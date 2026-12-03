@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! The outbox as a plugin, an untracked message: the same round trip over `MemoryBroker` as
 //! `outbox`, with the registry recording a name no message carries, so both layers let every

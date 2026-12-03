@@ -23,8 +23,6 @@ note: required for `OnAnyClock<DatabaseClock>` to implement `InboxTable`
    |                                 ------ unsatisfied trait bound
 11 | struct OnAnyClock<Source: TimeSource> {
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: consider manually implementing `InboxTable` to avoid undesired bounds caused by "imperfect derives"
-   = note: to learn more, visit <https://github.com/rust-lang/rust/issues/26925>
    = note: required for `OnAnyClock<DatabaseClock>` to implement `ruststream_sqlx::__private::QueueRow`
 note: required by a bound in `SPEC`
   --> src/inbox.rs
@@ -33,4 +31,4 @@ note: required by a bound in `SPEC`
    |                     ^^^^^^^^ required by this bound in `InboxRow::SPEC`
 ...
    |     const SPEC: TableSpec<'static>;
-   |           ---- required by a bound in this associated constant
+   |

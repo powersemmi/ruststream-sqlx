@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! Publishing into a table from a running service: a `Repository`, whose table is named at
 //! compile time, and `Routed`, which finds the table by the message's name. The codec encodes a

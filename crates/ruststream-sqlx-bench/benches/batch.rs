@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! Batches of 64 in the row lock form on Postgres: one claim locks up to 64 rows in a
 //! transaction, the handler is handed a slice it decodes, and every row is deleted in the same

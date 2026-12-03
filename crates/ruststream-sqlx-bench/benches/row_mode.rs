@@ -8,7 +8,8 @@
     unused_qualifications,
     unreachable_pub,
     clippy::must_use_candidate,
-    clippy::needless_pass_by_value
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening
 )]
 //! Row mode in the row lock form on Postgres: a table with no payload column, whose handler takes
 //! the row the driver decoded, a text and an integer, one delivery at a time. Beside it, the raw

@@ -39,7 +39,6 @@ note: required by a bound in `subscribes`
   --> tests/ui/own_dialect_advisory.rs:65:13
    |
 63 | fn subscribes<Source>(source: Source)
-   |    ---------- required by a bound in this function
 64 | where
 65 |     Source: SubscriptionSource<Connected<SqlxBroker<Postgres, WithoutLocks>>>,
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `subscribes`

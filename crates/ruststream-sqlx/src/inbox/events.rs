@@ -307,7 +307,9 @@ settle_event!(
     /// The service's own acknowledgement takes the row out of what the claim selects: it deletes
     /// the row, moves it, or marks it in a column the claim passes over. A row left claimable is
     /// delivered again.
-    Ack, ack, "ack",
+    Ack,
+    ack,
+    "ack",
     gate = "feature = \"postgres\"",
     body = "        // The finished job moves to an archive in one statement.
         sqlx::query(
@@ -328,7 +330,9 @@ settle_event!(
     /// In the lease form the row comes back once `locked_until` no longer holds it: the service's
     /// own retry clears the column to release the row at once, and otherwise the row waits for its
     /// lease to run out.
-    Retry, retry, "retry",
+    Retry,
+    retry,
+    "retry",
     gate = "feature = \"postgres\"",
     body = "        sqlx::query(\"UPDATE jobs SET tries = tries + 1 WHERE id = $1\")
             .bind(id)
@@ -367,7 +371,9 @@ settle_event!(
     ///
     /// The service's own drop takes the row out of what the claim selects, as an acknowledgement
     /// does.
-    Discard, discard, "discard",
+    Discard,
+    discard,
+    "discard",
     gate = "feature = \"postgres\"",
     body = "        sqlx::query(\"DELETE FROM jobs WHERE id = $1\")
             .bind(id)

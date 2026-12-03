@@ -266,7 +266,9 @@ outcome_event!(
     /// # }
     /// # fn main() {}
     /// ```
-    Ack, ack, "ack",
+    Ack,
+    ack,
+    "ack",
     message = "`{Self}` names its own ack and does not implement `outbox::Ack<{DB}>`",
     note = "implement `outbox::Ack<{DB}>` for `{Self}`, or drop `ack` from `#[outbox(custom(..))]` (or `.own::<own::Ack>()` from its `OutboxSpec`)"
 );
@@ -337,7 +339,9 @@ outcome_event!(
     /// # }
     /// # fn main() {}
     /// ```
-    Retry, retry, "retry",
+    Retry,
+    retry,
+    "retry",
     message = "`{Self}` names its own retry and does not implement `outbox::Retry<{DB}>`",
     note = "implement `outbox::Retry<{DB}>` for `{Self}`, or drop `retry` from `#[outbox(custom(..))]` (or `.own::<own::Retry>()` from its `OutboxSpec`)"
 );
@@ -408,7 +412,9 @@ outcome_event!(
     /// # }
     /// # fn main() {}
     /// ```
-    Discard, discard, "discard",
+    Discard,
+    discard,
+    "discard",
     message = "`{Self}` names its own discard and does not implement `outbox::Discard<{DB}>`",
     note = "implement `outbox::Discard<{DB}>` for `{Self}`, or drop `discard` from `#[outbox(custom(..))]` (or `.own::<own::Discard>()` from its `OutboxSpec`)"
 );
