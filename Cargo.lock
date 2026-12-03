@@ -1426,7 +1426,7 @@ dependencies = [
 [[package]]
 name = "ruststream-example-suite"
 version = "0.0.0"
-source = "git+https://github.com/powersemmi/ruststream?branch=main#6fb5bc804b9c5aab914c86ae7056bc1bc31b9f1f"
+source = "git+https://github.com/powersemmi/ruststream?branch=main#58f7a8473b665a80a78f0794a8637ab2a74ef462"
 dependencies = [
  "toml 1.1.6+spec-1.1.0",
 ]
