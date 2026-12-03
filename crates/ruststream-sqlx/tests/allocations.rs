@@ -409,7 +409,9 @@ where
             .expect("a claim");
         read(&slot);
         let mut count = 0;
-        for delivery in BatchSlot::drain(&mut slot) {
+        let mut taken = Vec::with_capacity(BATCH.get());
+        slot.hand_over(&mut taken);
+        for delivery in taken {
             delivery.ack().await.expect("the ack");
             count += 1;
         }

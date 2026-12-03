@@ -5,13 +5,14 @@ use std::pin::pin;
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
-use futures::StreamExt;
 use ruststream::prelude::*;
-use ruststream::{BatchSubscriber, Broker, ConnectedBroker, IncomingMessage, SubscriptionSource};
+use ruststream::{
+    BatchSubscriber, Broker, ConnectedBroker, IncomingMessage, Settle, SubscriptionSource,
+};
 use ruststream_sqlx::{InboxQueue, Insert, SqlxBroker};
 use sqlx::Pool;
 
-use crate::live;
+use crate::live::{self, NextBatch, handed_over};
 
 /// A poll far longer than the test: a claim that comes back empty waits it out and fails the test.
 const POLL: Duration = Duration::from_secs(60);
@@ -64,14 +65,15 @@ live::server_matrix! {
             .expect("opens");
         {
             let mut held = pin!(first.batches(nonzero!(4_usize)));
-            let batch = held.next().await.expect("a batch").expect("the claim");
+            let batch = handed_over(&mut held.next().await.expect("a batch").expect("the claim"));
             assert_eq!(batch.len(), 1, "group a holds one row");
             let mut next = pin!(second.batches(nonzero!(4_usize)));
-            let claimed = tokio::time::timeout(CLAIMED, next.next())
+            let mut claimed = tokio::time::timeout(CLAIMED, next.next())
                 .await
                 .expect("the claim of group b finds its head while group a is in work")
                 .expect("a batch")
                 .expect("the claim");
+            let claimed = handed_over(&mut claimed);
             let payloads: Vec<&[u8]> = claimed.iter().map(IncomingMessage::payload).collect();
             assert_eq!(payloads, [b"second".as_slice()]);
             for delivery in claimed {

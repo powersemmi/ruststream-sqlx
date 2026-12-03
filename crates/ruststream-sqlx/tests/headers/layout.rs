@@ -8,14 +8,13 @@ use std::pin::pin;
 use futures::StreamExt;
 use ruststream::testing::TestApp;
 use ruststream::{
-    BatchSlot, BatchSubscriber, Carries, CarriesBatch, ConnectedBroker, Settle, Subscriber,
-    SubscriptionSource,
+    BatchSubscriber, Carries, CarriesBatch, ConnectedBroker, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_sqlx::prelude::*;
 use sqlx::{AssertSqlSafe, Pool};
 
 use super::POLL;
-use crate::live::{self, NextBatch};
+use crate::live::{self, NextBatch, handed_over};
 
 live::matrix! {
     fn broker(pool: &Pool<Db>) -> SqlxBroker<Db> {
@@ -128,7 +127,7 @@ live::matrix! {
                     assert_eq!(job.note.as_deref(), Some("batched"));
                     orders.push(job.headers.order_id);
                 }
-                for delivery in batch.drain() {
+                for delivery in handed_over(&mut batch) {
                     delivery.ack().await.expect("the delivery acknowledges");
                 }
             }

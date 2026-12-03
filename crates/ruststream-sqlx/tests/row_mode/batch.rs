@@ -10,15 +10,13 @@ use std::pin::pin;
 use std::time::Duration;
 
 use ruststream::testing::TestApp;
-use ruststream::{
-    BatchSlot, BatchSubscriber, CarriesBatch, ConnectedBroker, Settle, SubscriptionSource,
-};
+use ruststream::{BatchSubscriber, CarriesBatch, ConnectedBroker, Settle, SubscriptionSource};
 use ruststream_sqlx::prelude::*;
 use sqlx::Pool;
 use sqlx::types::Json;
 
 use super::{POLL, SETTLED};
-use crate::live::{self, NextBatch};
+use crate::live::{self, NextBatch, handed_over};
 
 /// How long a dropped batch may take to return its rows: far less than a lease, so a row that
 /// waited for its lease to run out fails the test.
@@ -73,7 +71,7 @@ live::matrix! {
                 let mut batch = batches.next().await.expect("a batch").expect("the claim");
                 sizes.push(batch.carried().len());
                 lent.extend(recipients(batch.carried()).into_iter().map(str::to_owned));
-                for delivery in batch.drain() {
+                for delivery in handed_over(&mut batch) {
                     delivery.ack().await.expect("the delivery acknowledges");
                 }
             }
@@ -167,7 +165,7 @@ live::matrix! {
                 "claim order, not the fetch's"
             );
             // Four deliveries: the slice's three, then the claimed id the fetch found no row for.
-            assert_eq!(batch.drain().count(), 4, "every claimed id has its delivery");
+            assert_eq!(handed_over(&mut batch).len(), 4, "every claimed id has its delivery");
         }
         drop(subscriber);
         connected.shutdown().await.expect("the broker shuts down");
@@ -206,7 +204,7 @@ live::matrix! {
                 lent,
                 [plain.leased_as(&lent[0]), emptied.leased_as(&lent[1])],
             );
-            for delivery in batch.drain() {
+            for delivery in handed_over(&mut batch) {
                 delivery.ack().await.expect("the delivery acknowledges");
             }
         }

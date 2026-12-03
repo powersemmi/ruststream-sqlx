@@ -493,7 +493,18 @@ where
         }
     }
 
-    fn drain(&mut self) -> impl Iterator<Item = Self::Message> + '_ {
+    fn hand_over(&mut self, taken: &mut Vec<Self::Message>) {
+        taken.extend(self.drain());
+    }
+}
+
+impl<DB, Row> RowBatch<DB, Row>
+where
+    DB: QueueDatabase,
+    Row: Events<DB> + QueueRow<Lane = RowLane>,
+{
+    /// The deliveries of the batch in claim order, leaving it empty and ready to be filled again.
+    fn drain(&mut self) -> RowDeliveries<'_, DB, Row> {
         RowDeliveries {
             rows: self.rows.drain(..),
             headers: self.headers.drain(..),

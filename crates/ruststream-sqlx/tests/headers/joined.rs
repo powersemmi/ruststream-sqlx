@@ -10,14 +10,14 @@ use std::pin::pin;
 use futures::StreamExt;
 use ruststream::testing::TestApp;
 use ruststream::{
-    BatchSlot, BatchSubscriber, Broker, Carries, CarriesBatch, ConnectedBroker, IncomingMessage,
-    Settle, Subscriber, SubscriptionSource,
+    BatchSubscriber, Broker, Carries, CarriesBatch, ConnectedBroker, IncomingMessage, Settle,
+    Subscriber, SubscriptionSource,
 };
 use ruststream_sqlx::prelude::*;
 use sqlx::{AssertSqlSafe, Pool};
 
 use super::{POLL, SETTLED};
-use crate::live::{self, NextBatch};
+use crate::live::{self, NextBatch, handed_over};
 
 live::matrix! {
     fn broker(pool: &Pool<Db>) -> SqlxBroker<Db> {
@@ -125,7 +125,7 @@ live::matrix! {
             let mut batches = pin!(subscriber.batches(nonzero!(2_usize)));
             let mut batch = batches.next().await.expect("a batch").expect("the claim");
             let mut seen = Vec::new();
-            for delivery in batch.drain() {
+            for delivery in handed_over(&mut batch) {
                 let headers = delivery.headers();
                 seen.push((headers.len(), headers.get_str("order_id").map(str::to_owned)));
                 delivery.ack().await.expect("the delivery settles");
@@ -159,7 +159,7 @@ live::matrix! {
                 .collect();
             assert_eq!(lent, [(7, "ada"), (9, "grace")], "the joined rows");
             let mut settled = 0;
-            for delivery in batch.drain() {
+            for delivery in handed_over(&mut batch) {
                 delivery.ack().await.expect("the delivery acknowledges");
                 settled += 1;
             }
