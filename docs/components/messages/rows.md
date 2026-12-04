@@ -19,7 +19,7 @@ The struct derives `Clone`, because the test harness keeps a copy of each value,
 Either mistake is a compile error.
 
 Every form serves row mode, and so does [transactional mode](../transactions/index.md), where the handler takes `&Row` beside `Ctx<keys::Tx<DB>>`.
-A handler of one row mounts in every form the core offers, a reply and `Out` slots included; a batch handler of rows mounts in the plain form.
+A handler of rows, one row or a batch, mounts in every form the core offers, a reply and `Out` slots included.
 The column types are the service's to get right, and a row the driver cannot read settles by the [decode policy](./decoding.md).
 A nullable column takes `Option<T>`.
 The `headers` column becomes the delivery's [headers](../headers/index.md), and the row the handler reads holds that column empty.

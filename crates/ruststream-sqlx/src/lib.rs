@@ -640,9 +640,7 @@ pub mod __private {
 /// }
 /// ```
 ///
-/// A handler that does not fit its table's mode meets the core's errors at the mount site: a
-/// handler of rows on a table in payload mode, a batch handler of rows with a reply or `Out`
-/// slots:
+/// A handler that does not fit its table's mode meets the core's error at the mount site:
 ///
 // The compile errors of row mode need a driver: without one each example would fail for that
 // reason alone. They render where it is on, as on docs.rs.
