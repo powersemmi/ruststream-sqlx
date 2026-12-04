@@ -29,3 +29,11 @@ where
         Some(filled.map(|()| slot))
     }
 }
+
+/// The deliveries of a batch, handed over the way the runtime takes them, which leaves the slot
+/// empty.
+pub(crate) fn handed_over<Slot: BatchSlot>(slot: &mut Slot) -> Vec<Slot::Message> {
+    let mut taken = Vec::new();
+    slot.hand_over(&mut taken);
+    taken
+}

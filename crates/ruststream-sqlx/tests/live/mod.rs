@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlx::{Database as Backend, Pool};
 
-pub(crate) use batches::NextBatch;
+pub(crate) use batches::{NextBatch, handed_over};
 
 mod batches;
 #[cfg(feature = "mysql")]

@@ -67,7 +67,9 @@ where
     let mut slot = Sub::Batch::with_capacity(size);
     while let Some(filled) = poll_fn(|cx| batches.as_mut().poll_fill(cx, &mut slot)).await {
         filled.expect("the subscription delivers");
-        for delivery in slot.drain() {
+        let mut taken = Vec::with_capacity(size.get());
+        slot.hand_over(&mut taken);
+        for delivery in taken {
             read_payload(delivery.payload());
             latch.arrived();
             delivery.ack().await.expect("the acknowledgement settles");

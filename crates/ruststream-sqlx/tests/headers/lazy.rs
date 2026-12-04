@@ -7,15 +7,15 @@ use std::pin::pin;
 
 use futures::StreamExt;
 use ruststream::{
-    BatchSlot, BatchSubscriber, Broker, Carries, ConnectedBroker, IncomingMessage, Settle,
-    Subscriber, SubscriptionSource,
+    BatchSubscriber, Broker, Carries, ConnectedBroker, IncomingMessage, Settle, Subscriber,
+    SubscriptionSource,
 };
 use ruststream_sqlx::prelude::*;
 use serde::Deserialize;
 use sqlx::Pool;
 
 use super::POLL;
-use crate::live::{self, NextBatch};
+use crate::live::{self, NextBatch, handed_over};
 
 /// The header contract of an order's job, as a handler reads it.
 #[derive(Debug, Deserialize, PartialEq)]
@@ -126,7 +126,7 @@ live::matrix! {
             let mut batches = pin!(subscriber.batches(nonzero!(2_usize)));
             let mut batch = batches.next().await.expect("a batch").expect("the claim");
             let mut seen = Vec::new();
-            for delivery in batch.drain() {
+            for delivery in handed_over(&mut batch) {
                 let headers = delivery.headers();
                 seen.push((
                     headers.get_str("tenant").map(str::to_owned),
