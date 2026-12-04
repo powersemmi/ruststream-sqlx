@@ -24,7 +24,7 @@ The column types are the service's to get right, and a row the driver cannot rea
 A nullable column takes `Option<T>`.
 The `headers` column becomes the delivery's [headers](../headers/index.md), and the row the handler reads holds that column empty.
 
-By hand, the description leaves `.payload(..)` out, names its own columns with `.data(..)`, and the struct writes one line of the core's: `impl Input for Row { type Axis = SoloCarried<Self>; }`.
+By hand, the description leaves `.payload(..)` out, names its own columns with `.data(..)`, and the struct names [`RowMode`](api:ruststream_sqlx::RowMode) in one line: `impl Input for Row { type Axis = RowMode<Self>; }`.
 A row-mode task is written with [`insert`](../tables/insert.md) or a [`Publish`](../publishing/index.md) of the service's own.
 In a test, `with_value(&row)` compares the row a handler took, and `received_values::<Row>()` returns every row the subscription lent.
 

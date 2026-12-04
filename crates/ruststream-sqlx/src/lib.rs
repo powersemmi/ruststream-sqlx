@@ -42,8 +42,8 @@ pub use inbox::{
     InboxSpec, InboxSubscriber, InboxTable, InboxThreads, Insert, KeyColumn, KeyRow, LeaseRow,
     Lock, NamedDelivery, NamedSubscriber, NamedTime, Notifies, PayloadRow, Plain, Publish,
     QueueDatabase, QueueTime, Repository, RepositoryPublisher, Retry, RetryAfter, Routed,
-    RoutedPublisher, RowBatch, SqlxBroker, SqlxBrokerError, SystemClock, TimeColumn, TimeSource,
-    Transactional, Tx, Unlock, put_header,
+    RoutedPublisher, RowBatch, RowMode, SqlxBroker, SqlxBrokerError, SystemClock, TimeColumn,
+    TimeSource, Transactional, Tx, Unlock, put_header,
 };
 
 /// What a handler reads off the delivery it handles, through `Ctx<Key>`.
@@ -64,7 +64,7 @@ pub mod __private {
     /// What the inbox derives expand to.
     #[cfg(feature = "inbox")]
     mod inbox {
-        pub use ruststream::runtime::{Input, SoloCarried};
+        pub use ruststream::runtime::Input;
         pub use ruststream_sqlx_dialect::Param;
 
         #[cfg(feature = "any")]

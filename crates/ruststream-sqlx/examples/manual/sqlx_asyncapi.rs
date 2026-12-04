@@ -108,7 +108,7 @@ impl Handle<Report> for Renderer {
 // --8<-- [end:channels]
 
 // --8<-- [start:rows]
-use ruststream::runtime::SoloCarried;
+use ruststream_sqlx::RowMode;
 
 /// A mail the handler takes as the row itself: its `JsonSchema` documents the message.
 #[derive(Debug, Clone, sqlx::FromRow, JsonSchema)]
@@ -133,7 +133,7 @@ impl InboxTable for Mail {
 
 // Row mode: a handler takes the row itself.
 impl Input for Mail {
-    type Axis = SoloCarried<Self>;
+    type Axis = RowMode<Self>;
 }
 
 struct Postman;

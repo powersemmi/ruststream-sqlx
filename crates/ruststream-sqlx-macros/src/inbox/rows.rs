@@ -123,7 +123,7 @@ pub(crate) fn carried(input: &DeriveInput, generics: &Generics) -> TokenStream2 
     quote! {
         #[automatically_derived]
         impl #impl_generics #private::Input for #name #ty_generics #where_clause {
-            type Axis = #private::SoloCarried<Self>;
+            type Axis = ::ruststream_sqlx::RowMode<Self>;
         }
     }
 }
@@ -144,7 +144,7 @@ mod tests {
         for expected in [
             "typeTable=::ruststream_sqlx::InboxSpec<(::ruststream_sqlx::spec::Headers,)>;",
             "impl::ruststream_sqlx::__private::InputforJobwhereJob:::core::clone::Clone\
-             {typeAxis=::ruststream_sqlx::__private::SoloCarried<Self>;}",
+             {typeAxis=::ruststream_sqlx::RowMode<Self>;}",
             "impl::ruststream_sqlx::HeaderRowforJobwherefor<'__c>Json<Map>:::ruststream_sqlx::HeaderColumn\
              {typeColumn=Json<Map>;\
              fnheaders_mut(&mutself)->&mutJson<Map>{&mutself.meta}}",

@@ -48,11 +48,11 @@ use super::{InboxRow, InboxSpec, InboxTable, QueueRow};
 /// # #[cfg(all(feature = "sqlite", feature = "chrono", feature = "json"))]
 /// # mod demo {
 /// use chrono::{DateTime, Utc};
-/// use ruststream::runtime::{Input, SoloCarried};
+/// use ruststream::runtime::Input;
 /// use ruststream_sqlx::dialect::Column;
 /// use ruststream_sqlx::prelude::*;
 /// use ruststream_sqlx::spec::{Key, Lease};
-/// use ruststream_sqlx::{InboxSpec, InboxTable, KeyRow};
+/// use ruststream_sqlx::{InboxSpec, InboxTable, KeyRow, RowMode};
 /// use sqlx::{Sqlite, SqlitePool};
 ///
 /// #[derive(Debug, Clone, sqlx::FromRow)]
@@ -77,7 +77,7 @@ use super::{InboxRow, InboxSpec, InboxTable, QueueRow};
 ///
 /// // Row mode: the handler takes the row itself.
 /// impl Input for Invoice {
-///     type Axis = SoloCarried<Self>;
+///     type Axis = RowMode<Self>;
 /// }
 ///
 /// impl KeyRow for Invoice {
@@ -229,11 +229,11 @@ pub trait AttemptRow {
 /// # mod demo {
 /// use chrono::{DateTime, Utc};
 /// use ruststream::HeaderMap;
-/// use ruststream::runtime::{Input, SoloCarried};
+/// use ruststream::runtime::Input;
 /// use ruststream_sqlx::dialect::Column;
 /// use ruststream_sqlx::prelude::*;
 /// use ruststream_sqlx::spec::{self, Lease};
-/// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, put_header};
+/// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
 /// use sqlx::{Sqlite, SqlitePool};
 ///
 /// #[derive(Debug, Clone, sqlx::FromRow)]
@@ -259,7 +259,7 @@ pub trait AttemptRow {
 /// }
 ///
 /// impl Input for OrderJob {
-///     type Axis = SoloCarried<Self>;
+///     type Axis = RowMode<Self>;
 /// }
 ///
 /// impl HeaderFields for OrderJob {

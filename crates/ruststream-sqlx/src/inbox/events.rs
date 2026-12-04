@@ -800,12 +800,12 @@ pub trait Publish<DB: Database>: InboxRow {
 /// ```no_run
 /// # #[cfg(all(feature = "inbox", feature = "postgres"))]
 /// # mod demo {
-/// use ruststream::runtime::{Input, SoloCarried};
+/// use ruststream::runtime::Input;
 /// use ruststream_sqlx::dialect::Column;
 /// use ruststream_sqlx::dialect::insert::{self, Sql};
 /// use ruststream_sqlx::prelude::*;
 /// use ruststream_sqlx::spec::Attempt;
-/// use ruststream_sqlx::{AttemptRow, InboxSpec, InboxTable};
+/// use ruststream_sqlx::{AttemptRow, InboxSpec, InboxTable, RowMode};
 /// use serde::{Deserialize, Serialize};
 /// use sqlx::{PgConnection, PgPool};
 ///
@@ -840,7 +840,7 @@ pub trait Publish<DB: Database>: InboxRow {
 ///
 /// // Row mode: a handler takes the row itself.
 /// impl Input for SendEmail {
-///     type Axis = SoloCarried<Self>;
+///     type Axis = RowMode<Self>;
 /// }
 ///
 /// impl AttemptRow for SendEmail {

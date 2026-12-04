@@ -7,10 +7,10 @@ use std::time::SystemTime;
 
 #[cfg(feature = "chrono")]
 use chrono::{DateTime, Utc};
-use ruststream::runtime::{Input, SoloCarried};
+use ruststream::runtime::Input;
 use ruststream_sqlx::__private::{PayloadLane, QueueRow, RowLane};
 use ruststream_sqlx::dialect::{Column, Form, KeyPart, Role, TableSpec};
-use ruststream_sqlx::{Inbox, InboxRow};
+use ruststream_sqlx::{Inbox, InboxRow, RowMode};
 
 /// The table of the derive's own documentation: every role the row lock form reads.
 #[derive(Inbox)]
@@ -89,7 +89,7 @@ struct Mail {
 
 /// Compiles where `Row` rides the core's carried lane: a handler of `&Row` reads the row its
 /// delivery lends, with no codec in between.
-const fn carried<Row: Input<Axis = SoloCarried<Row>>>() {}
+const fn carried<Row: Input<Axis = RowMode<Row>>>() {}
 
 #[test]
 fn a_struct_without_a_payload_field_hands_its_handler_the_row() {

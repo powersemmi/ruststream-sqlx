@@ -29,6 +29,7 @@ mod tx;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ruststream::runtime::SoloCarried;
 use ruststream_sqlx_dialect::TableSpec;
 
 pub use batch::{RowBatch, RowDeliveries};
@@ -439,3 +440,73 @@ pub trait PayloadRow: QueueRow {
     /// The message bytes, lent from the row.
     fn payload(&self) -> &[u8];
 }
+
+/// Row mode by hand: the [`Input`](ruststream::runtime::Input) lane of a struct without a payload
+/// column, on which a handler takes the row itself, `&Row`, or a claim's rows, `&[Row]`.
+///
+/// `#[derive(Inbox)]` names it for a struct without a `#[field(payload)]` field. A table
+/// described by hand names it in one line, `impl Input for Row { type Axis = RowMode<Self>; }`.
+/// The row derives `Clone`, because the test harness keeps a copy of each value (see
+/// [row mode](https://powersemmi.github.io/ruststream-sqlx/latest/components/messages/rows/)).
+///
+/// # Examples
+///
+/// ```
+/// # #[cfg(all(feature = "sqlite", feature = "chrono"))]
+/// # mod demo {
+/// use chrono::{DateTime, Utc};
+/// use ruststream::runtime::Input;
+/// use ruststream_sqlx::dialect::Column;
+/// use ruststream_sqlx::prelude::*;
+/// use ruststream_sqlx::spec::Lease;
+/// use ruststream_sqlx::{InboxSpec, InboxTable, RowMode};
+/// use sqlx::{Sqlite, SqlitePool};
+///
+/// #[derive(Debug, Clone, sqlx::FromRow)]
+/// pub struct Mail {
+///     id: i64,
+///     recipient: String,
+/// }
+///
+/// impl InboxTable for Mail {
+///     type Id = i64;
+///     type Table = InboxSpec<(Lease<DateTime<Utc>>,)>;
+///     const TABLE: Self::Table = InboxSpec::new("mail_jobs", Column::new("id").generated())
+///         .lease(Column::new("locked_until"))
+///         .data(&[Column::new("recipient")]);
+///
+///     fn id(&self) -> &i64 {
+///         &self.id
+///     }
+/// }
+///
+/// impl Input for Mail {
+///     type Axis = RowMode<Self>;
+/// }
+///
+/// #[subscriber(InboxQueue::<Mail>::new("mail"))]
+/// async fn send(mail: &Mail) -> HandlerOutcome {
+///     tracing::info!(to = %mail.recipient, "sending");
+///     HandlerOutcome::ack()
+/// }
+///
+/// /// One SMTP session per claim.
+/// #[subscriber(InboxQueue::<Mail>::new("newsletter"))]
+/// async fn send_newsletter(mails: &[Mail]) -> HandlerOutcome {
+///     tracing::info!(count = mails.len(), "sending a claim");
+///     HandlerOutcome::ack()
+/// }
+///
+/// pub fn app(pool: SqlitePool) -> RustStream {
+///     RustStream::new(AppInfo::new("mailer", "0.1.0")).with_broker(
+///         SqlxBroker::<Sqlite>::new(pool),
+///         |b| {
+///             b.include(send)
+///                 .include(send_newsletter.batch(nonzero!(64)))
+///         },
+///     )
+/// }
+/// # }
+/// # fn main() {}
+/// ```
+pub type RowMode<Row> = SoloCarried<Row>;

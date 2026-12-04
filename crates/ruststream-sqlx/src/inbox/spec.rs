@@ -416,10 +416,10 @@ setting!(
     /// # #[cfg(feature = "postgres")]
     /// # mod demo {
     /// use ruststream::HeaderMap;
-    /// use ruststream::runtime::{Input, SoloCarried};
+    /// use ruststream::runtime::Input;
     /// use ruststream_sqlx::dialect::Column;
     /// use ruststream_sqlx::spec;
-    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, put_header};
+    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
     /// # use ruststream_sqlx::prelude::*;
     /// # use sqlx::PgPool;
     ///
@@ -454,7 +454,7 @@ setting!(
     ///     }
     /// }
     /// # impl Input for Signal {
-    /// #     type Axis = SoloCarried<Self>;
+    /// #     type Axis = RowMode<Self>;
     /// # }
     /// # #[subscriber(InboxQueue::<Signal>::new("signals"))]
     /// # async fn record(signal: &Signal) -> HandlerOutcome {

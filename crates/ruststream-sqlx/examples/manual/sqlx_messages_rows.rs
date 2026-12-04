@@ -15,10 +15,9 @@ use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Connection, SqliteConnection};
 
 // --8<-- [start:rows]
-use ruststream::runtime::SoloCarried;
 use ruststream_sqlx::dialect::Column;
 use ruststream_sqlx::spec::{Attempt, Lease};
-use ruststream_sqlx::{AttemptRow, InboxSpec, InboxTable};
+use ruststream_sqlx::{AttemptRow, InboxSpec, InboxTable, RowMode};
 
 #[derive(Debug, Clone, sqlx::FromRow, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
@@ -44,7 +43,7 @@ impl InboxTable for Mail {
 
 // Row mode: a handler takes the row itself.
 impl Input for Mail {
-    type Axis = SoloCarried<Self>;
+    type Axis = RowMode<Self>;
 }
 
 impl AttemptRow for Mail {

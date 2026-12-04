@@ -580,10 +580,10 @@ impl<Settings> InboxSpec<Settings> {
     /// ```
     /// # #[cfg(feature = "postgres")]
     /// # mod demo {
-    /// use ruststream::runtime::{Input, SoloCarried};
+    /// use ruststream::runtime::Input;
     /// use ruststream_sqlx::dialect::Column;
     /// use ruststream_sqlx::prelude::*;
-    /// use ruststream_sqlx::{InboxSpec, InboxTable};
+    /// use ruststream_sqlx::{InboxSpec, InboxTable, RowMode};
     /// # use sqlx::PgPool;
     ///
     /// // shipments: id BIGSERIAL PRIMARY KEY, carrier TEXT NOT NULL, tracking TEXT NOT NULL
@@ -607,7 +607,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     ///
     /// impl Input for Shipment {
-    ///     type Axis = SoloCarried<Self>;
+    ///     type Axis = RowMode<Self>;
     /// }
     ///
     /// #[subscriber(InboxQueue::<Shipment>::new("shipments"))]
@@ -641,10 +641,10 @@ impl<Settings> InboxSpec<Settings> {
     /// # #[cfg(feature = "postgres")]
     /// # mod demo {
     /// use ruststream::HeaderMap;
-    /// use ruststream::runtime::{Input, SoloCarried};
+    /// use ruststream::runtime::Input;
     /// use ruststream_sqlx::dialect::Column;
     /// use ruststream_sqlx::spec;
-    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, put_header};
+    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
     /// # use ruststream_sqlx::prelude::*;
     /// # use sqlx::PgPool;
     ///
@@ -677,7 +677,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     ///
     /// impl Input for Refund {
-    ///     type Axis = SoloCarried<Self>;
+    ///     type Axis = RowMode<Self>;
     /// }
     ///
     /// impl HeaderFields for Refund {
@@ -720,9 +720,9 @@ impl<Settings> InboxSpec<Settings> {
     /// ```
     /// # #[cfg(feature = "postgres")]
     /// # mod demo {
-    /// use ruststream::runtime::{Input, SoloCarried};
+    /// use ruststream::runtime::Input;
     /// use ruststream_sqlx::dialect::Column;
-    /// use ruststream_sqlx::{InboxSpec, InboxTable};
+    /// use ruststream_sqlx::{InboxSpec, InboxTable, RowMode};
     /// # use ruststream_sqlx::prelude::*;
     /// # use sqlx::PgPool;
     ///
@@ -753,7 +753,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     ///
     /// impl Input for Parcel {
-    ///     type Axis = SoloCarried<Self>;
+    ///     type Axis = RowMode<Self>;
     /// }
     /// # #[subscriber(InboxQueue::<Parcel>::new("parcels"))]
     /// # async fn route(parcel: &Parcel) -> HandlerOutcome {
@@ -1262,11 +1262,11 @@ impl<Settings> InboxSpec<Settings> {
     /// # #[cfg(feature = "postgres")]
     /// # mod demo {
     /// use ruststream::HeaderMap;
-    /// use ruststream::runtime::{Input, SoloCarried};
+    /// use ruststream::runtime::Input;
     /// use ruststream_sqlx::dialect::Column;
     /// use ruststream_sqlx::prelude::*;
     /// use ruststream_sqlx::spec;
-    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, put_header};
+    /// use ruststream_sqlx::{HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
     /// # use sqlx::PgPool;
     ///
     /// // sms_jobs: id BIGSERIAL PRIMARY KEY, phone TEXT NOT NULL, locale TEXT NOT NULL, text TEXT NOT NULL
@@ -1292,7 +1292,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     ///
     /// impl Input for Sms {
-    ///     type Axis = SoloCarried<Self>;
+    ///     type Axis = RowMode<Self>;
     /// }
     ///
     /// impl HeaderFields for Sms {
