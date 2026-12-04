@@ -61,10 +61,10 @@ mod derived {
 mod manual {
     use chrono::{DateTime, Utc};
     use ruststream::HeaderMap;
-    use ruststream::runtime::{Input, SoloCarried};
+    use ruststream::runtime::Input;
     use ruststream_sqlx::dialect::Column;
     use ruststream_sqlx::spec::{Attempt, HeaderFields as Fields, Lease};
-    use ruststream_sqlx::{AttemptRow, HeaderFields, InboxSpec, InboxTable, put_header};
+    use ruststream_sqlx::{AttemptRow, HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
 
     // The service keeps its header fields in a struct of their own; the crate needs neither
     // struct to know about the other.
@@ -101,7 +101,7 @@ mod manual {
     }
 
     impl Input for OrderJob {
-        type Axis = SoloCarried<Self>;
+        type Axis = RowMode<Self>;
     }
 
     impl AttemptRow for OrderJob {

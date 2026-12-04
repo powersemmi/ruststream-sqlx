@@ -42,8 +42,8 @@ pub use inbox::{
     InboxSpec, InboxSubscriber, InboxTable, InboxThreads, Insert, KeyColumn, KeyRow, LeaseRow,
     Lock, NamedDelivery, NamedSubscriber, NamedTime, Notifies, PayloadRow, Plain, Publish,
     QueueDatabase, QueueTime, Repository, RepositoryPublisher, Retry, RetryAfter, Routed,
-    RoutedPublisher, RowBatch, SqlxBroker, SqlxBrokerError, SystemClock, TimeColumn, TimeSource,
-    Transactional, Tx, Unlock, put_header,
+    RoutedPublisher, RowBatch, RowMode, SqlxBroker, SqlxBrokerError, SystemClock, TimeColumn,
+    TimeSource, Transactional, Tx, Unlock, put_header,
 };
 
 /// What a handler reads off the delivery it handles, through `Ctx<Key>`.
@@ -64,7 +64,7 @@ pub mod __private {
     /// What the inbox derives expand to.
     #[cfg(feature = "inbox")]
     mod inbox {
-        pub use ruststream::runtime::{Input, SoloCarried};
+        pub use ruststream::runtime::Input;
         pub use ruststream_sqlx_dialect::Param;
 
         #[cfg(feature = "any")]
@@ -640,9 +640,7 @@ pub mod __private {
 /// }
 /// ```
 ///
-/// A handler that does not fit its table's mode meets the core's errors at the mount site: a
-/// handler of rows on a table in payload mode, a batch handler of rows with a reply or `Out`
-/// slots:
+/// A handler that does not fit its table's mode meets the core's error at the mount site:
 ///
 // The compile errors of row mode need a driver: without one each example would fail for that
 // reason alone. They render where it is on, as on docs.rs.

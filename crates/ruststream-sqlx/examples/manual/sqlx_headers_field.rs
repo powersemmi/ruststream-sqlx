@@ -6,12 +6,11 @@
 //! ```
 
 use chrono::{DateTime, Utc};
-use ruststream::runtime::SoloCarried;
 use ruststream::schemars::JsonSchema;
 use ruststream_sqlx::dialect::Column;
 use ruststream_sqlx::keys::PoolContext;
 use ruststream_sqlx::spec::{self, Lease};
-use ruststream_sqlx::{InboxSpec, InboxTable};
+use ruststream_sqlx::{InboxSpec, InboxTable, RowMode};
 use serde::Deserialize;
 use sqlx::Sqlite;
 
@@ -83,7 +82,7 @@ impl InboxTable for Shipment {
 }
 
 impl Input for Shipment {
-    type Axis = SoloCarried<Self>;
+    type Axis = RowMode<Self>;
 }
 
 struct Audit;

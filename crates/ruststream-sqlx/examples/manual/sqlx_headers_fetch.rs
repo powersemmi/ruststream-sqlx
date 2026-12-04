@@ -9,10 +9,9 @@ use std::future::{Future, ready};
 
 use chrono::{DateTime, Utc};
 use ruststream::HeaderMap;
-use ruststream::runtime::SoloCarried;
 use ruststream::schemars::JsonSchema;
 use ruststream_sqlx::dialect::Column;
-use ruststream_sqlx::{HeaderFields, put_header};
+use ruststream_sqlx::{HeaderFields, RowMode, put_header};
 
 use ruststream_sqlx::prelude::*;
 use sqlx::Connection;
@@ -71,7 +70,7 @@ impl Fetch<Sqlite> for OrderMail {
 // --8<-- [end:fetch]
 
 impl Input for OrderMail {
-    type Axis = SoloCarried<Self>;
+    type Axis = RowMode<Self>;
 }
 
 impl HeaderFields for OrderMail {

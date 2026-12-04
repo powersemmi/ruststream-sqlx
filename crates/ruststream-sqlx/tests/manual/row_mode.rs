@@ -71,11 +71,11 @@ mod derived {
 
 mod manual {
     use chrono::{DateTime, Utc};
-    use ruststream::runtime::{Input, SoloCarried};
+    use ruststream::runtime::Input;
     use ruststream_sqlx::dialect::Column;
     use ruststream_sqlx::dialect::insert::{self, Sql};
     use ruststream_sqlx::spec::{Attempt, Key, Lease, own};
-    use ruststream_sqlx::{Ack, AttemptRow, InboxSpec, InboxTable, Insert, KeyRow};
+    use ruststream_sqlx::{Ack, AttemptRow, InboxSpec, InboxTable, Insert, KeyRow, RowMode};
     use sqlx::{Sqlite, SqliteConnection};
 
     #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -106,7 +106,7 @@ mod manual {
 
     // Row mode: the handler takes the row itself, on the core's carried lane.
     impl Input for Mail {
-        type Axis = SoloCarried<Self>;
+        type Axis = RowMode<Self>;
     }
 
     impl KeyRow for Mail {

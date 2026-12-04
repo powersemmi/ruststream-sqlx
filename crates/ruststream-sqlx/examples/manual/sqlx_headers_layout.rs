@@ -16,10 +16,9 @@ use sqlx::{Connection, SqliteConnection};
 
 // --8<-- [start:layout]
 use ruststream::HeaderMap;
-use ruststream::runtime::SoloCarried;
 use ruststream_sqlx::dialect::Column;
 use ruststream_sqlx::spec::{self, Attempt, Lease};
-use ruststream_sqlx::{AttemptRow, HeaderFields, InboxSpec, InboxTable, put_header};
+use ruststream_sqlx::{AttemptRow, HeaderFields, InboxSpec, InboxTable, RowMode, put_header};
 
 #[derive(Debug, Clone, sqlx::FromRow, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
@@ -59,7 +58,7 @@ impl InboxTable for OrderJob {
 }
 
 impl Input for OrderJob {
-    type Axis = SoloCarried<Self>;
+    type Axis = RowMode<Self>;
 }
 
 impl AttemptRow for OrderJob {
