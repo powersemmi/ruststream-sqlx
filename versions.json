@@ -1,0 +1,19 @@
+[
+  {
+    "version": "next",
+    "title": "next (unreleased)",
+    "aliases": []
+  },
+  {
+    "version": "0.8",
+    "title": "0.8",
+    "aliases": [
+      "latest"
+    ]
+  },
+  {
+    "version": "0.7",
+    "title": "0.7",
+    "aliases": []
+  }
+]
