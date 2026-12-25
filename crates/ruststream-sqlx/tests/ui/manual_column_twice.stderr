@@ -1,6 +1,8 @@
 error[E0080]: evaluation panicked: a queue table's description names a column twice: a column plays one role or holds one field, so name each column once across the id, the roles, `data` and `fetching`
  --> src/inbox/manual.rs
   |
+  | impl<Row, Settings> InboxRow for Row
+...
   |     const SPEC: TableSpec<'static> = check::checked(&Row::TABLE.spec());
   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `ruststream_sqlx::inbox::manual::<impl ruststream_sqlx::InboxRow for Doubled>::SPEC` failed inside this call
   |
