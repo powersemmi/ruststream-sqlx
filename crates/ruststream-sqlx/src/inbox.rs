@@ -89,12 +89,13 @@ pub use transactional::{InboxMode, InboxSettings, Plain, Transactional, Transact
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -336,13 +337,14 @@ impl<Row> Lane<Row> for RowLane {
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// // The codec decodes `Email` from the bytes lent from `body`.
 /// #[subscriber("emails")]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -401,13 +403,14 @@ impl<Row> Lane<Row> for RowLane {
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// // The codec decodes `Email` from the bytes lent from `body`.
 /// #[subscriber(InboxQueue::<Job>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -486,7 +489,7 @@ pub trait PayloadRow: QueueRow {
 ///
 /// #[subscriber(InboxQueue::<Mail>::new("mail"))]
 /// async fn send(mail: &Mail) -> HandlerOutcome {
-///     tracing::info!(to = %mail.recipient, "sending");
+///     tracing::info!(mail.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///

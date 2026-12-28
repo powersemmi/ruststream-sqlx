@@ -82,7 +82,12 @@ use super::spec::Declaration;
 /// // The header map is built from `OrderHeaders` on the first read: here, by `Headers<Tenant>`.
 /// #[subscriber(InboxQueue::<OrderJob>::new("orders"))]
 /// async fn ship(job: &OrderJob, Headers(tenant): Headers<Tenant>) -> HandlerOutcome {
-///     tracing::info!(tenant = %tenant.tenant, note = ?job.note, "shipping");
+///     tracing::info!(
+///         tenant = %tenant.tenant,
+///         job = job.headers.job_id,
+///         noted = job.note.is_some(),
+///         "shipping"
+///     );
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -184,7 +189,7 @@ pub trait Assembled {
 /// #[subscriber(InboxQueue::<Shipment>::new("shipments"))]
 /// async fn ship(shipment: &Shipment, ctx: &mut Context<'_>) -> HandlerOutcome {
 ///     let region = ctx.headers().get_str("region").unwrap_or("none");
-///     tracing::info!(region, to = %shipment.address, "shipping");
+///     tracing::info!(region, shipment = shipment.headers.id, "shipping");
 ///     HandlerOutcome::ack()
 /// }
 ///

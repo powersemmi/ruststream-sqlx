@@ -193,7 +193,12 @@ pub trait Claim<DB: Database>: InboxRow {
 ///
 /// #[subscriber(InboxQueue::<OrderJob>::new("packing"))]
 /// async fn pack(job: &OrderJob) -> HandlerOutcome {
-///     tracing::info!(attempt = job.headers.attempt, note = ?job.note, "packing");
+///     tracing::info!(
+///         order = job.headers.order_id,
+///         attempt = job.headers.attempt,
+///         noted = job.note.is_some(),
+///         "packing"
+///     );
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -203,7 +208,6 @@ pub trait Claim<DB: Database>: InboxRow {
 ///     tracing::info!(
 ///         tenant = %tenant.tenant,
 ///         trace = ?tenant.trace,
-///         customer = %mail.customer,
 ///         total = mail.total,
 ///         "sending the receipt"
 ///     );
