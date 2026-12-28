@@ -30,6 +30,9 @@ use crate::live;
 
 const LEASE: Duration = Duration::from_secs(2);
 
+/// The lease of the tests whose handlers outlast it, on the paused clock of the in-process mode.
+const LONG_LEASE: Duration = Duration::from_secs(10);
+
 thread_local! {
     /// How many times this thread read [`Counting`].
     static READS: Cell<usize> = const { Cell::new(0) };
@@ -271,43 +274,44 @@ live::stands! {
         db.finish().await;
     }
 
-    #[subscriber(InboxQueue::<Plain>::new("plain").lease(Duration::from_secs(1)))]
+    #[subscriber(InboxQueue::<Plain>::new("plain").lease(LONG_LEASE))]
     async fn longer_than_the_lease(_task: &Task) -> HandlerOutcome {
         // The handler's own work outlasts two leases; the keeper extends the row meanwhile.
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        tokio::time::sleep(LONG_LEASE * 5 / 2).await;
         HandlerOutcome::ack()
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // The in-process mode keeps the paused clock still while the database answers, so a lease
+    // lapses only where the keeper did not extend it, however slow the database is.
+    #[tokio::test]
     async fn a_lease_extension_keeps_a_long_handlers_row() {
         let Some(db) = database().await else { return };
+        db.plain(&[br#"{"n":1}"#]).await;
         let broker = SqlxBroker::new(db.pool.clone())
-            .poll_interval(Duration::from_millis(50))
+            .poll_interval(Duration::from_millis(500))
             .route::<Plain>("plain");
         let app = RustStream::new(AppInfo::new("leases", "0.0.0")).with_broker(broker, |b| {
             // A second worker claims whatever is claimable: it would take the row if the lease
             // lapsed.
             b.include(longer_than_the_lease.workers(nonzero!(2)))
         });
-        let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.broker::<SqlxBroker<Db>>()
-            .message(&Task { n: 1 })
-            .to("plain")
-            .publish()
+        tokio::time::pause();
+        let tb = TestApp::start(app).await.expect("the app starts");
+        // A row whose lease lapses is claimed again while its handler still works, without end.
+        tokio::time::timeout(LONG_LEASE * 10, tb.settle())
             .await
-            .expect("the publish settles");
-        tb.advance(Duration::from_secs(3))
-            .await
+            .expect("the deliveries never settled: the keeper let their leases lapse")
             .expect("the handler finishes");
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("plain")
             .assert_called_once()
             .settled(HandlerOutcome::ack());
         assert_eq!(
-            db.count("plain_jobs").await,
+            live::unpaused(db.count("plain_jobs")).await,
             0,
             "the long handler's acknowledgement took effect"
         );
+        tokio::time::resume();
         tb.shutdown().await.expect("the app stops");
         db.finish().await;
     }
