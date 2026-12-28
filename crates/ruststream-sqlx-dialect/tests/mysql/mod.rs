@@ -342,3 +342,15 @@ fn the_server_floor_is_mysql_8_0_1_and_mariadb_10_6() {
     // Both forms claim with `SKIP LOCKED`, so the floor holds for a lease table too.
     assert!(MySql.check_server(&LEASED, "5.7.44").is_err());
 }
+
+#[test]
+fn the_clock_is_read_as_microseconds_since_the_epoch() {
+    let statement = MySql
+        .database_now()
+        .expect("a server has a clock of its own");
+    assert_eq!(
+        statement.sql(),
+        "SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(6))"
+    );
+    assert_eq!(statement.params(), []);
+}

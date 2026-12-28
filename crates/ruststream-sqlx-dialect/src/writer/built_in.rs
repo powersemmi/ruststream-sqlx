@@ -64,7 +64,7 @@ pub(crate) trait BuiltIn: Dialect {
     const UNCOUNT: &'static str = " - 1";
 
     /// The database's current time.
-    fn database_now(&self) -> &'static str;
+    fn clock(&self) -> &'static str;
 
     /// Writes the database's current time plus [`Param::Delay`] microseconds.
     fn database_later(&self, sql: &mut SqlWriter<'_, Self>);

@@ -1042,4 +1042,54 @@ pub trait Dialect: Debug + Send + Sync {
         let _ = spec;
         Ok(None)
     }
+
+    /// The statement that reads the database's clock: one row whose one column is a whole number of
+    /// microseconds since the Unix epoch, whatever time zone the session is in. It binds nothing.
+    ///
+    /// A subscription that a publish or a notification woke, and that then claimed nothing, runs it
+    /// to learn how far the database's clock is ahead of the service's: a row the database stamped
+    /// comes due for the subscription that much later, and it claims once more then instead of
+    /// waiting its poll interval.
+    ///
+    /// `None`, the default, asks nothing, and such a row waits for the poll. That is right for a
+    /// database that runs in the service's process, whose clock is the service's.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use std::num::NonZeroUsize;
+    /// use ruststream_sqlx_dialect::{Dialect, Statement, StatementError, TableSpec};
+    /// # use ruststream_sqlx_dialect::TableName;
+    ///
+    /// /// SQL Server, a database without a built-in dialect.
+    /// #[derive(Debug)]
+    /// pub struct Mssql;
+    ///
+    /// impl Dialect for Mssql {
+    ///     fn name(&self) -> &'static str {
+    ///         "mssql"
+    ///     }
+    ///
+    ///     // UTC, so the session's time zone does not enter it.
+    ///     fn database_now(&self) -> Option<Statement> {
+    ///         Some(Statement::new(
+    ///             "SELECT DATEDIFF_BIG(microsecond, '1970-01-01', SYSUTCDATETIME())",
+    ///             [],
+    ///         ))
+    ///     }
+    /// #     fn quote_into(&self, ident: &str, out: &mut String) { out.push('['); out.push_str(&ident.replace(']', "]]")); out.push(']'); }
+    /// #     fn placeholder_into(&self, index: NonZeroUsize, out: &mut String) { out.push_str("@p"); out.push_str(&index.to_string()); }
+    /// #     fn fetch(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedFetch { dialect: self.name() }) }
+    /// #     fn ack(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn retry(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn retry_after(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn discard(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn dead_letter_group(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn dead_letter_table(&self, spec: &TableSpec<'_>, target: TableName<'_>) -> Result<Vec<Statement>, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// #     fn insert(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { Err(StatementError::UnsupportedForm { dialect: self.name(), form: spec.form().name() }) }
+    /// }
+    /// ```
+    fn database_now(&self) -> Option<Statement> {
+        None
+    }
 }

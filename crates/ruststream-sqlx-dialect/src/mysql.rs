@@ -179,7 +179,7 @@ impl BuiltIn for MySql {
 
     const PROBE: Probe = Probe::Check("IS_USED_LOCK(", ") IS NULL");
 
-    fn database_now(&self) -> &'static str {
+    fn clock(&self) -> &'static str {
         DATABASE_NOW
     }
 
@@ -340,6 +340,15 @@ impl Dialect for MySql {
 
     fn count_claimable(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
         self.count_claimable_statement(spec)
+    }
+
+    fn database_now(&self) -> Option<Statement> {
+        // `UTC_TIMESTAMP`, not `UNIX_TIMESTAMP(NOW(6))`: the session's time zone does not enter it,
+        // and no local hour a clock repeats is ambiguous.
+        Some(Statement::new(
+            "SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(6))",
+            [],
+        ))
     }
 }
 
