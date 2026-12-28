@@ -78,7 +78,12 @@ impl Handle<Sms, (), (), PoolContext<Sqlite>> for SendText {
             .execute(&pool)
             .await
         {
-            tracing::warn!(subscription = "sms", phone = %sms.phone, %error, "the delivery log did not take the line");
+            tracing::warn!(
+                subscription = "sms",
+                ?attempt,
+                %error,
+                "the delivery log did not take the line"
+            );
         }
         if sent {
             Ok(())

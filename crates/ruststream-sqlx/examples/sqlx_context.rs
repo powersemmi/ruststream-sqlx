@@ -45,7 +45,12 @@ async fn open_account(
         .execute(&pool)
         .await
     {
-        tracing::warn!(subscription = "signups", email = %signup.email, %error, "the signup log did not take the line");
+        tracing::warn!(
+            subscription = "signups",
+            ?attempt,
+            %error,
+            "the signup log did not take the line"
+        );
     }
     // Through the transaction: the account commits with the acknowledgement, or not at all.
     let opened = sqlx::query("INSERT INTO accounts (email) VALUES (?)")
