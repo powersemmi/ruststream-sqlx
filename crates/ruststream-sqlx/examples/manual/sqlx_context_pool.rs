@@ -108,7 +108,7 @@ fn service(url: &str) -> RustStream {
 /// A stand-in for the SMS gateway: it is busy on the first attempt of every message.
 async fn deliver(sms: &Sms, attempt: Option<u64>) -> bool {
     tokio::task::yield_now().await;
-    tracing::info!(phone = %sms.phone, ?attempt, "sending a text message");
+    tracing::info!(sms.id, ?attempt, "sending a text message");
     attempt != Some(1)
 }
 
@@ -142,6 +142,7 @@ impl Publish<Sqlite> for SendSms {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "sms")]
 struct Sms {
+    id: u64,
     phone: String,
 }
 
@@ -178,6 +179,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_context_pool").await?;
         let tb = TestApp::start(service(&url)).await?;
         let sms = Sms {
+            id: 1,
             phone: "+15550100".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

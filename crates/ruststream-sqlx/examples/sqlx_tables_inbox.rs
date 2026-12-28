@@ -35,13 +35,13 @@ struct Notification {
 
 #[subscriber(InboxQueue::<Notification>::new("email"))]
 async fn email(note: &Note, Ctx(attempt): Ctx<keys::Attempt>) -> HandlerOutcome {
-    tracing::info!(to = %note.to, ?attempt, "emailing");
+    tracing::info!(note.id, ?attempt, "emailing");
     HandlerOutcome::ack()
 }
 
 #[subscriber(InboxQueue::<Notification>::new("sms"))]
 async fn sms(note: &Note) -> HandlerOutcome {
-    tracing::info!(to = %note.to, "texting");
+    tracing::info!(note.id, "texting");
     HandlerOutcome::ack()
 }
 
@@ -94,6 +94,7 @@ impl Publish<Sqlite> for Notification {
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Note {
+    id: u64,
     to: String,
     text: String,
 }
@@ -131,6 +132,7 @@ mod tests {
         let (url, _pool, _keeper) = database("sqlx_tables_inbox").await?;
         let tb = TestApp::start(service(&url)).await?;
         let note = Note {
+            id: 1,
             to: "ops@example.com".to_owned(),
             text: "disk full".to_owned(),
         };

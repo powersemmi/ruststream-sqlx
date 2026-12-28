@@ -31,7 +31,7 @@ struct EventJob {
 
 #[subscriber(InboxQueue::<EventJob>::new("signups"))]
 async fn welcome(signup: &Signup) -> HandlerOutcome {
-    tracing::info!(email = %signup.email, "welcoming");
+    tracing::info!(signup.id, "welcoming");
     HandlerOutcome::ack()
 }
 // --8<-- [end:payload]
@@ -80,6 +80,7 @@ impl Publish<Sqlite> for EventJob {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
@@ -116,6 +117,7 @@ mod tests {
         let (url, pool, _keeper) = database("sqlx_messages_payload").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "new@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()
@@ -127,13 +129,13 @@ mod tests {
             .subscriber("signups")
             .assert_called_once()
             .with(&signup)
-            .with_raw(br#"{"email":"new@example.com"}"#)
+            .with_raw(br#"{"id":1,"email":"new@example.com"}"#)
             .settled(HandlerOutcome::ack());
         // The acknowledged row keeps the bytes the handler decoded.
         let kept: Vec<u8> = sqlx::query_scalar("SELECT payload FROM event_jobs")
             .fetch_one(&pool)
             .await?;
-        assert_eq!(kept, br#"{"email":"new@example.com"}"#);
+        assert_eq!(kept, br#"{"id":1,"email":"new@example.com"}"#);
         Ok(())
     }
 }

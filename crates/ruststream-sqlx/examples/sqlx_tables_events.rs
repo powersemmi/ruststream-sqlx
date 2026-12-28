@@ -44,7 +44,7 @@ impl Ack<Sqlite> for SendEmail {
 
 #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 async fn send(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "sending");
+    tracing::info!(email.id, "sending");
     HandlerOutcome::ack()
 }
 
@@ -92,6 +92,7 @@ impl Publish<Sqlite> for SendEmail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "emails")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -129,6 +130,7 @@ mod tests {
         let tb = TestApp::start(service(&url)).await?;
         tb.broker::<SqlxBroker<Sqlite>>()
             .message(&Email {
+                id: 1,
                 to: "ops@example.com".to_owned(),
             })
             .publish()

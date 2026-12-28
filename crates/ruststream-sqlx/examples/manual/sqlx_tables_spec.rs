@@ -68,7 +68,7 @@ impl Handle<Email> for Mailer {
         _outs: &(),
         ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %email.to, group = ctx.name(), "sending");
+        tracing::info!(email.id, group = ctx.name(), "sending");
         ready(Ok(()))
     }
 }
@@ -140,6 +140,7 @@ impl Publish<Sqlite> for Reminder {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -176,9 +177,11 @@ mod tests {
         let (url, _pool, _keeper) = database("manual_sqlx_tables_spec").await?;
         let tb = TestApp::start(service(&url)).await?;
         let welcome = Email {
+            id: 1,
             to: "new@example.com".to_owned(),
         };
         let reminder = Email {
+            id: 2,
             to: "late@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

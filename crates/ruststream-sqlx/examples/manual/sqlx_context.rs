@@ -114,7 +114,7 @@ fn service(url: &str) -> RustStream {
 /// A stand-in for the CRM: it answers the first call for a signup with a timeout.
 async fn register(signup: &Signup, attempt: Option<u64>) -> bool {
     tokio::task::yield_now().await;
-    tracing::info!(email = %signup.email, ?attempt, "registering the account");
+    tracing::info!(signup.id, ?attempt, "registering the account");
     attempt != Some(1)
 }
 
@@ -149,6 +149,7 @@ impl Publish<Sqlite> for OpenAccount {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
@@ -186,6 +187,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_context").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

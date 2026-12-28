@@ -102,7 +102,7 @@ impl Handle<Email, (), (), InboxContext> for Mailer {
         ctx: &mut Context<'_, InboxContext>,
     ) -> Result<(), HandlerOutcome> {
         let Ctx(attempt) = Ctx::<keys::Attempt>::from_context(ctx).await?;
-        tracing::info!(to = %email.to, ?attempt, "sending");
+        tracing::info!(email.id, ?attempt, "sending");
         Ok(())
     }
 }
@@ -155,6 +155,7 @@ impl Publish<Postgres> for SendEmail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -228,6 +229,7 @@ mod tests {
         };
         let tb = TestApp::start_live(service(db.options())).await?;
         let email = Email {
+            id: 1,
             to: "ops@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Postgres>>()

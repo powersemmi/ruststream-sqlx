@@ -36,7 +36,7 @@ struct SignupJob {
 // --8<-- [start:service]
 #[subscriber(InboxQueue::<SignupJob>::new("signups"))]
 async fn welcome(signup: &Signup) -> HandlerOutcome {
-    tracing::info!(to = %signup.email, "sending the welcome");
+    tracing::info!(signup.id, "sending the welcome");
     HandlerOutcome::ack()
 }
 
@@ -108,6 +108,7 @@ impl Publish<Postgres> for SignupJob {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
@@ -139,6 +140,7 @@ mod tests {
         // The subscription's first claim finds the table empty: it then waits its minute.
         tb.advance(Duration::from_millis(200)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         // Another program's insert: the broker does not write it, the trigger announces it.

@@ -69,6 +69,9 @@ impl Fetch<Sqlite> for OrderMail {
 }
 // --8<-- [end:fetch]
 
+/// A stand-in for the mail client, which addresses the receipt to the customer.
+fn deliver(_customer: &str) {}
+
 impl Input for OrderMail {
     type Axis = RowMode<Self>;
 }
@@ -94,10 +97,10 @@ impl Handle<OrderMail> for Receipts {
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
         tracing::info!(
             order = mail.headers.order_id,
-            customer = %mail.customer,
             total = mail.total,
             "sending the receipt"
         );
+        deliver(&mail.customer);
         ready(Ok(()))
     }
 }

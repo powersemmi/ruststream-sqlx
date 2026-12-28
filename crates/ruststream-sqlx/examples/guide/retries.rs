@@ -63,7 +63,7 @@ async fn send(mail: &Mail, Ctx(attempt): Ctx<keys::Attempt>) -> HandlerOutcome {
         Err(Refusal::Unavailable) => HandlerOutcome::retry(),
         // The mailbox does not exist: every attempt gets the same answer.
         Err(Refusal::Rejected) => {
-            tracing::warn!(to = %mail.to, "address rejected, dropped");
+            tracing::warn!(mail.id, "address rejected, dropped");
             HandlerOutcome::drop()
         }
     }
@@ -73,7 +73,7 @@ async fn send(mail: &Mail, Ctx(attempt): Ctx<keys::Attempt>) -> HandlerOutcome {
 // --8<-- [start:dead_letters]
 #[subscriber(InboxQueue::<SendMail>::new("emails.dead"))]
 async fn review(mail: &Mail, Ctx(attempt): Ctx<keys::Attempt>) -> HandlerOutcome {
-    tracing::error!(to = %mail.to, ?attempt, "email not sent, needs a person");
+    tracing::error!(mail.id, ?attempt, "email not sent, needs a person");
     HandlerOutcome::ack()
 }
 // --8<-- [end:dead_letters]
@@ -125,6 +125,7 @@ impl Publish<Sqlite> for SendMail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "emails")]
 struct Mail {
+    id: u64,
     to: String,
 }
 
@@ -145,7 +146,7 @@ async fn deliver(mail: &Mail, attempt: u64) -> Result<(), Refusal> {
         Some("down.example") => Err(Refusal::Unavailable),
         Some("nobody.example") => Err(Refusal::Rejected),
         _ => {
-            tracing::info!(to = %mail.to, attempt, "sent");
+            tracing::info!(mail.id, attempt, "sent");
             Ok(())
         }
     }
@@ -185,7 +186,10 @@ mod tests {
     const POLL: Duration = Duration::from_secs(2);
 
     fn mail(to: &str) -> Mail {
-        Mail { to: to.to_owned() }
+        Mail {
+            id: 1,
+            to: to.to_owned(),
+        }
     }
 
     // The retries come back at once, and the dead-letter group's subscription finds the moved row
