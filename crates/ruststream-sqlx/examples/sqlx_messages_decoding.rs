@@ -33,7 +33,7 @@ struct SendEmail {
 
 #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 async fn send(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "sending");
+    tracing::info!(email.id, "sending");
     HandlerOutcome::ack()
 }
 
@@ -88,6 +88,7 @@ impl Publish<Sqlite> for SendEmail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "emails")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -156,6 +157,7 @@ mod tests {
         let (url, _pool, _keeper) = database("sqlx_messages_decoding_readable").await?;
         let tb = TestApp::start(service(&url)).await?;
         let email = Email {
+            id: 1,
             to: "ops@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

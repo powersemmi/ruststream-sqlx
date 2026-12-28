@@ -129,12 +129,13 @@ use crate::inbox::BuiltIn;
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber("emails")]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///

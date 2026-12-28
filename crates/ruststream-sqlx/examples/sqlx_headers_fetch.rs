@@ -51,14 +51,17 @@ impl Fetch<Sqlite> for OrderMail {
 }
 // --8<-- [end:fetch]
 
+/// A stand-in for the mail client, which addresses the receipt to the customer.
+fn deliver(_customer: &str) {}
+
 #[subscriber(InboxQueue::<OrderMail>::new("receipts"))]
 async fn send_receipt(mail: &OrderMail) -> HandlerOutcome {
     tracing::info!(
         order = mail.headers.order_id,
-        customer = %mail.customer,
         total = mail.total,
         "sending the receipt"
     );
+    deliver(&mail.customer);
     HandlerOutcome::ack()
 }
 

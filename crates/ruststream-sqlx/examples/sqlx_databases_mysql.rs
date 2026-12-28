@@ -46,13 +46,13 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS welcome_jobs (
 
 #[subscriber(InboxQueue::<SendEmail>::new("welcome"))]
 async fn welcome(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "sending the welcome");
+    tracing::info!(email.id, "sending the welcome");
     HandlerOutcome::ack()
 }
 
 #[subscriber(InboxQueue::<SendEmail>::new("receipts"))]
 async fn receipt(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "sending the receipt");
+    tracing::info!(email.id, "sending the receipt");
     HandlerOutcome::ack()
 }
 
@@ -97,6 +97,7 @@ impl Publish<MySql> for SendEmail {
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -122,6 +123,7 @@ mod tests {
         sqlx::raw_sql(SCHEMA).execute(&db.pool).await?;
         let tb = TestApp::start(service(&db.url())).await?;
         let email = Email {
+            id: 1,
             to: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<MySql>>()

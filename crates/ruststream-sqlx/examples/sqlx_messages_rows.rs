@@ -27,10 +27,14 @@ struct Mail {
 
 #[subscriber(InboxQueue::<Mail>::new("mail"))]
 async fn send(mail: &Mail) -> HandlerOutcome {
-    tracing::info!(to = %mail.recipient, subject = ?mail.subject, mail.attempt, "sending");
+    tracing::info!(mail.id, subject = ?mail.subject, mail.attempt, "sending");
+    deliver(&mail.recipient);
     HandlerOutcome::ack()
 }
 // --8<-- [end:rows]
+
+/// A stand-in for the mail client: a service hands the address to its provider here.
+fn deliver(_to: &str) {}
 
 /// The service on the database `url` names.
 fn service(url: &str) -> RustStream {

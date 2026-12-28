@@ -71,7 +71,7 @@ impl Handle<Email> for Sender {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %email.to, "sending");
+        tracing::info!(email.id, "sending");
         ready(Ok(()))
     }
 }
@@ -125,6 +125,7 @@ impl Publish<Sqlite> for SendEmail {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "emails")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -162,6 +163,7 @@ mod tests {
         let tb = TestApp::start(service(&url)).await?;
         tb.broker::<SqlxBroker<Sqlite>>()
             .message(&Email {
+                id: 1,
                 to: "ops@example.com".to_owned(),
             })
             .publish()

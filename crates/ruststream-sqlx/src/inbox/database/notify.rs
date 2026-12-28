@@ -55,12 +55,13 @@ const CHANNEL_LIMIT: usize = 63;
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///

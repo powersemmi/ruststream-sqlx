@@ -89,7 +89,7 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-`review` 把邮件记入日志，留给人来查看，然后确认它。为运维人员保留死信的服务，不在这个组上挂载任何订阅；这些行留在表中等待。重新发送它们只需服务自己的一条语句，它把这些行移回原组，并重置它们的计数：
+`review` 把邮件的 id 记入日志，留给人来查看，然后确认它。为运维人员保留死信的服务，不在这个组上挂载任何订阅；这些行留在表中等待。重新发送它们只需服务自己的一条语句，它把这些行移回原组，并重置它们的计数：
 
 ```sql
 UPDATE mail_jobs SET name = 'emails', attempt = 1, locked_until = NULL WHERE name = 'emails.dead';

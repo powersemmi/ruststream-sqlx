@@ -144,12 +144,13 @@ pub(crate) type FormOf<D> = fn(&Arc<D>) -> FormDialect;
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -337,12 +338,13 @@ impl<DB: BuiltInDialect> SqlxBroker<DB, BuiltIn<DB>> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -397,12 +399,13 @@ impl<DB: BuiltInDialect> SqlxBroker<DB, BuiltIn<DB>> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -464,12 +467,13 @@ impl<DB: BuiltInDialect> SqlxBroker<DB, BuiltIn<DB>> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -573,12 +577,13 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -729,12 +734,13 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -913,12 +919,13 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///

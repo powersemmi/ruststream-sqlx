@@ -92,7 +92,12 @@ impl Handle<OrderJob> for Packer {
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
         // The header map is built from the fields on its first read.
         let tenant = ctx.headers().get_str("tenant").unwrap_or_default();
-        tracing::info!(tenant, order = job.headers.order_id, note = ?job.note, "packing");
+        tracing::info!(
+            tenant,
+            order = job.headers.order_id,
+            noted = job.note.is_some(),
+            "packing"
+        );
         ready(Ok(()))
     }
 }

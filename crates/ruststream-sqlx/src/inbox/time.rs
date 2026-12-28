@@ -292,12 +292,13 @@ pub trait LeaseRow: InboxRow {
 ///
 /// #[derive(Deserialize)]
 /// struct Note {
+///     id: u64,
 ///     text: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<Reminder>::new("reminders"))]
 /// async fn remind(note: &Note) -> HandlerOutcome {
-///     tracing::info!(text = %note.text, "reminding");
+///     tracing::info!(note.id, "reminding");
 ///     // Back in an hour, counted from `WholeSeconds`.
 ///     HandlerOutcome::retry_after(Duration::from_secs(3600))
 /// }

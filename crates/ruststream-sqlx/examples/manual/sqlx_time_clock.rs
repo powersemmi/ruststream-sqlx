@@ -79,7 +79,7 @@ impl Handle<Note> for RemindHandler {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(text = %note.text, "reminding");
+        tracing::info!(note.id, "reminding");
         // `processed_at` takes `WholeSeconds::now()`.
         ready(Ok(()))
     }
@@ -134,6 +134,7 @@ impl Publish<Sqlite> for Remind {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "reminders")]
 struct Note {
+    id: u64,
     text: String,
 }
 
@@ -173,6 +174,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_time_clock").await?;
         let tb = TestApp::start_live(service(&url)).await?;
         let note = Note {
+            id: 1,
             text: "Renew the certificate".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

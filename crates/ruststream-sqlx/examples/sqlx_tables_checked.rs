@@ -57,12 +57,13 @@ impl Publish<Postgres> for SendEmail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "emails")]
 struct Email {
+    id: u64,
     to: String,
 }
 
 #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 async fn send(email: &Email, Ctx(attempt): Ctx<keys::Attempt>) -> HandlerOutcome {
-    tracing::info!(to = %email.to, ?attempt, "sending");
+    tracing::info!(email.id, ?attempt, "sending");
     HandlerOutcome::ack()
 }
 
@@ -103,6 +104,7 @@ mod tests {
         };
         let tb = TestApp::start(service(db.options())).await?;
         let email = Email {
+            id: 1,
             to: "ops@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Postgres>>()

@@ -692,7 +692,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     /// # #[subscriber(InboxQueue::<Refund>::new("refunds"))]
     /// # async fn pay_back(job: &Refund) -> HandlerOutcome {
-    /// #     tracing::info!(order = job.headers.order_id, reason = ?job.reason, "refunding");
+    /// #     tracing::info!(order = job.headers.order_id, "refunding");
     /// #     HandlerOutcome::ack()
     /// # }
     /// # pub fn app(pool: PgPool) -> RustStream {
@@ -757,7 +757,7 @@ impl<Settings> InboxSpec<Settings> {
     /// }
     /// # #[subscriber(InboxQueue::<Parcel>::new("parcels"))]
     /// # async fn route(parcel: &Parcel) -> HandlerOutcome {
-    /// #     tracing::info!(street = %parcel.address.street, city = %parcel.address.city, "routing");
+    /// #     tracing::info!(parcel.id, "routing");
     /// #     HandlerOutcome::ack()
     /// # }
     /// # pub fn app(pool: PgPool) -> RustStream {
@@ -957,10 +957,10 @@ impl<Settings> InboxSpec<Settings> {
     ///     }
     /// }
     /// # #[derive(Deserialize)]
-    /// # struct Login { user: String }
+    /// # struct Login { id: u64, user: String }
     /// # #[subscriber(InboxQueue::<AuditEvent>::new("logins"))]
     /// # async fn record(login: &Login) -> HandlerOutcome {
-    /// #     tracing::info!(user = %login.user, "logged in");
+    /// #     tracing::info!(login.id, "logged in");
     /// #     HandlerOutcome::ack()
     /// # }
     /// # pub fn app(pool: MySqlPool) -> RustStream {
@@ -1223,13 +1223,14 @@ impl<Settings> InboxSpec<Settings> {
     ///
     /// #[derive(Deserialize)]
     /// struct Notification {
+    ///     id: u64,
     ///     title: String,
     /// }
     ///
     /// #[subscriber(InboxQueue::<PushJob>::new("pushes"))]
     /// async fn push(note: &Notification, ctx: &mut Context<'_>) -> HandlerOutcome {
     ///     let device = ctx.headers().get_str("device").unwrap_or("all");
-    ///     tracing::info!(title = %note.title, device, "pushing");
+    ///     tracing::info!(note.id, device, "pushing");
     ///     HandlerOutcome::ack()
     /// }
     /// # pub fn app(pool: PgPool) -> RustStream {
@@ -1308,7 +1309,7 @@ impl<Settings> InboxSpec<Settings> {
     /// #[subscriber(InboxQueue::<Sms>::new("sms"))]
     /// async fn send(sms: &Sms, ctx: &mut Context<'_>) -> HandlerOutcome {
     ///     let locale = ctx.headers().get_str("locale").unwrap_or("en");
-    ///     tracing::info!(phone = %sms.phone, locale, len = sms.text.len(), "sending");
+    ///     tracing::info!(sms.id, locale, len = sms.text.len(), "sending");
     ///     HandlerOutcome::ack()
     /// }
     /// # pub fn app(pool: PgPool) -> RustStream {
@@ -1601,10 +1602,10 @@ impl<Settings> InboxSpec<Settings> {
     ///     }
     /// }
     /// # #[derive(Deserialize)]
-    /// # struct Note { text: String }
+    /// # struct Note { id: u64, text: String }
     /// # #[subscriber(InboxQueue::<Reminder>::new("reminders"))]
     /// # async fn remind(note: &Note) -> HandlerOutcome {
-    /// #     tracing::info!(text = %note.text, "reminding");
+    /// #     tracing::info!(note.id, "reminding");
     /// #     HandlerOutcome::retry_after(Duration::from_secs(3600))
     /// # }
     /// # pub fn app(pool: PgPool) -> RustStream {

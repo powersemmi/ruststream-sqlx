@@ -71,7 +71,7 @@ impl Handle<Note> for Deliver {
         _outs: &(),
         ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %note.to, channel = ctx.name(), "delivering");
+        tracing::info!(note.id, channel = ctx.name(), "delivering");
         ready(Ok(()))
     }
 }
@@ -137,6 +137,7 @@ impl Publish<Sqlite> for Notification {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Note {
+    id: u64,
     to: String,
     text: String,
 }
@@ -174,6 +175,7 @@ mod tests {
         let (url, _pool, _keeper) = database("manual_sqlx_tables_inbox").await?;
         let tb = TestApp::start(service(&url)).await?;
         let note = Note {
+            id: 1,
             to: "ops@example.com".to_owned(),
             text: "disk full".to_owned(),
         };
