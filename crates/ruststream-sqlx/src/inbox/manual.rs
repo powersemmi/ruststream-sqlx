@@ -11,7 +11,7 @@ mod check;
 mod dispatch;
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ruststream::HeaderMap;
 use ruststream_sqlx_dialect::{Param, Role, TableSpec};
@@ -563,6 +563,10 @@ where
 
     fn lease(queue: &'static Queue, now: Now) -> Result<Leasing<Token<Settings>>, Error> {
         <Settings::Form as FormAxis>::lease::<Source<Settings>>(queue, now)
+    }
+
+    fn instant(_: &Queue, now: Now) -> Option<SystemTime> {
+        now.instant::<Source<Settings>>()
     }
 
     fn claim<'a>(

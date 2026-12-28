@@ -3,11 +3,13 @@
 //! counted attempt.
 
 use ruststream::RetryDeclaration;
-use ruststream_sqlx_dialect::{ClaimShape, Dialect, Role, Statement, StatementError, TableName};
+use ruststream_sqlx_dialect::{
+    ClaimShape, Dialect, Role, Statement, StatementError, TableName, TableSpec,
+};
 
 use super::description::Description;
 use crate::inbox::FormDialect;
-use crate::inbox::engine::{Prepared, intern};
+use crate::inbox::engine::{Prepared, Stmt, intern};
 use crate::inbox::error::SqlxBrokerError;
 
 /// The statements a subscription to the table `description` reads runs, built by the dialect
@@ -20,8 +22,7 @@ pub(super) fn build(
     fail: &impl Fn(String) -> SqlxBrokerError,
 ) -> Result<Prepared, SqlxBrokerError> {
     let dialect = form.dialect();
-    let spec = description.spec;
-    let shape = description.shape;
+    let (spec, shape) = (description.spec, description.shape);
     let refused = |source| SqlxBrokerError::Dialect {
         subscription: String::new(),
         table: String::new(),
@@ -110,6 +111,7 @@ pub(super) fn build(
         .transpose()
         .map_err(refused)?;
     Ok(Prepared {
+        database_now: database_now(&spec, dialect),
         fifo_guard: fifo_guard.as_ref().map(intern),
         claim: claim.as_ref().map(intern),
         fetch: fetch.as_ref().map(intern),
@@ -129,6 +131,14 @@ pub(super) fn build(
         // The mode's own texts, which `open` sets for the subscription's mode.
         ..Prepared::default()
     })
+}
+
+/// The question about the database's clock, for a table that has a time its rows come due at.
+fn database_now(spec: &TableSpec<'_>, dialect: &dyn Dialect) -> Option<Stmt> {
+    spec.column(Role::RetryAfter)
+        .and_then(|_| dialect.database_now())
+        .as_ref()
+        .map(intern)
 }
 
 /// The one or two statements `dialect` builds to do `what`, the second run after the first.

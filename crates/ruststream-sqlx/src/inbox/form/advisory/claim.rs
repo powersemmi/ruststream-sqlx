@@ -9,7 +9,7 @@ use super::session::{Closing, Session};
 use super::{LockBook, LockHold};
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{self, Claimed, Claiming, Events, Prepared, Settling};
-use crate::inbox::subscriber::Failed;
+use crate::inbox::subscriber::{Failed, Sight};
 
 /// What an advisory claim keeps beside its rows.
 pub(crate) struct Advised<DB: QueueDatabase, Row: Events<DB>> {
@@ -43,6 +43,8 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
 /// it took drops, so each session ends, one that may hold a lock closed after an unlock of its key,
 /// and each row returns. The select reads one more candidate for each of the `beside` claims of the
 /// subscription in flight, which may lock the first ones meanwhile.
+// The claim writes into buffers its caller lends one by one; bundling them would only name the list.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn claim_advised<DB, Row>(
     pool: &Pool<DB>,
     book: &'static LockBook<DB>,
@@ -51,6 +53,7 @@ pub(crate) async fn claim_advised<DB, Row>(
     beside: usize,
     rows: &mut Vec<Claimed<Row>>,
     advised: &mut Advised<DB, Row>,
+    sight: &mut Sight,
 ) -> Result<(), Failed>
 where
     DB: QueueDatabase,
@@ -79,6 +82,7 @@ where
         .map_err(|source| ("acquire", source))?;
     // Marked before the select leaves: cut short, the claim leaves it running on the server, and
     // the session drains, so `shutdown` waits for it.
+    sight.look::<DB, Row>(cx.queue, cx.now);
     session.set_busy(true);
     let selected = select_candidates::<DB, Row>(&mut session, book, cx, beside, candidates).await;
     session.set_busy(false);

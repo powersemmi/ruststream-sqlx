@@ -11,6 +11,7 @@
 #[cfg(feature = "postgres")]
 mod notify;
 mod same_process;
+mod skew;
 
 use std::time::Duration;
 

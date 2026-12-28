@@ -54,6 +54,8 @@ pub struct Prepared {
     /// The read of a take the dialect splits in two; it runs only once the first statement
     /// changed the row.
     pub take_then: Option<Stmt>,
+    /// Reads the database's clock, for a table whose rows come due at a time the host binds.
+    pub database_now: Option<Stmt>,
     /// Whether the claim only selects its rows, so the claim's transaction stamps each one: a
     /// claim of the service's own, or a dialect whose lease claim writes no lease.
     pub stamps: bool,
@@ -133,6 +135,7 @@ impl Prepared {
             self.unlock,
             self.take,
             self.take_then,
+            self.database_now,
         ]
         .into_iter()
         .flatten()

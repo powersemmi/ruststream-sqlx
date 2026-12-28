@@ -258,6 +258,10 @@ impl<DB: BuiltInDialect> Dialect for BuiltIn<DB> {
     fn count_claimable(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
         self.0.count_claimable(spec)
     }
+
+    fn database_now(&self) -> Option<Statement> {
+        self.0.database_now()
+    }
 }
 
 impl<DB: BuiltInDialect> Lease for BuiltIn<DB> {

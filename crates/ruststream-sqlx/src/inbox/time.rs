@@ -256,6 +256,11 @@ pub trait LeaseRow: InboxRow {
 /// process reads a clock of the service's own as production does: only [`SystemClock`] follows
 /// the test's clock.
 ///
+/// A woken subscription measures how far the database's clock is ahead of this one and waits the
+/// difference out before it claims again, so a row the database stamped comes late by it. A row
+/// stamped by another host with a clock that is ahead, and a column without fractions of a second,
+/// wait for the poll interval.
+///
 /// # Examples
 ///
 /// ```

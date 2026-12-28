@@ -235,6 +235,8 @@ impl<Row> InboxQueue<Row> {
     /// interval unless set. After a full claim the next one runs at once. A publish through the
     /// broker into the subscription's table and group ends the wait early
     /// ([waking a subscription](https://powersemmi.github.io/ruststream-sqlx/latest/components/wake/)).
+    /// A woken subscription that claimed fewer rows than it asked for, on a database whose clock
+    /// is ahead of the host's, claims once more when the difference has passed.
     ///
     /// # Examples
     ///

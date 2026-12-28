@@ -75,7 +75,7 @@ impl Now {
     // Without `testing` the value carries no clock of its own, and the method keeps one signature
     // for both builds.
     #[cfg_attr(not(feature = "testing"), allow(clippy::unused_self))]
-    pub(super) fn instant<Source: TimeSource>(self) -> Option<SystemTime> {
+    pub(crate) fn instant<Source: TimeSource>(self) -> Option<SystemTime> {
         // A clock of the service's own is its logic, read in process as it is live; only the
         // system clock follows the test's.
         #[cfg(feature = "testing")]

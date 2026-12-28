@@ -5,7 +5,7 @@
 
 use std::fmt::Debug;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ruststream::HeaderMap;
 use ruststream::codec::CodecError;
@@ -102,6 +102,10 @@ pub trait Events<DB: QueueDatabase>: QueueRow + for<'r> FromRow<'r, DB::Row> + U
     /// [`Error::Configuration`] where the queue holds no lease, the table reads the database's
     /// clock, or the table is in another form.
     fn lease(queue: &'static Queue, now: Now) -> Result<Leasing<Self::Token>, Error>;
+
+    /// "Now" as the statements of `queue` bind it: the row's clock, on the host; `None` where the
+    /// database reads its own.
+    fn instant(queue: &Queue, now: Now) -> Option<SystemTime>;
 
     /// Claims up to `cx.limit` rows into `out`; in the lease form the claim takes `lease`. A claim
     /// of ids for a fetch reads them into `ids`, the subscription's buffer.

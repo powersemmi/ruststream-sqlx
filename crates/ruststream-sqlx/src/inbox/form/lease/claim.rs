@@ -11,7 +11,7 @@ use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{self, Claimed, Claiming, Events, Leasing, Now};
 use crate::inbox::form::advisory::session::Closing;
 use crate::inbox::queue::Queue;
-use crate::inbox::subscriber::{Failed, begin, take_group};
+use crate::inbox::subscriber::{Failed, Sight, begin, take_group};
 use crate::inbox::tx::PoolTx;
 
 /// Claims up to `cx.limit` rows of a lease subscription into `rows` (a claim of ids reads them
@@ -24,6 +24,7 @@ pub(crate) async fn claim_leased<DB, Row>(
     now: Now,
     ids: &mut Row::Ids,
     rows: &mut Vec<Claimed<Row>>,
+    sight: &mut Sight,
 ) -> Result<Row::Token, Failed>
 where
     DB: QueueDatabase,
@@ -43,6 +44,7 @@ where
         // way the transaction commits before the handlers run, so the rows hold their leases, not
         // the transaction.
         let mut tx = begin(pool, queue, closing).await?;
+        sight.look::<DB, Row>(queue, now);
         let claimed = async {
             let lease = Row::lease(queue, now).map_err(claim_failed)?;
             let taken = take_group::<DB, Row>(&mut tx, cx, Some(&lease)).await?;
@@ -80,6 +82,7 @@ where
         conn: Some(conn),
         closing,
     };
+    sight.look::<DB, Row>(queue, now);
     let lease = Row::lease(queue, now).map_err(claim_failed)?;
     let claimed = Row::claim(&mut conn, cx, Some(&lease), ids, rows).await;
     conn.claimed();

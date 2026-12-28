@@ -37,6 +37,11 @@ use super::transactional::{InboxMode, Plain, TxBook};
 use super::tx::PoolTx;
 use crate::inbox::pools::ServicePool;
 
+mod skew;
+
+pub(crate) use skew::Sight;
+use skew::Skew;
+
 /// How long a subscription waits after a claim failed, so a persistent failure cannot spin the
 /// loop.
 const CLAIM_RETRY: Duration = Duration::from_secs(1);
@@ -219,6 +224,9 @@ pub struct InboxSubscriber<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
     /// What the connection's publishers wake the subscription with after they write a row of its
     /// table and group.
     wake: &'static Notify,
+    /// What a wake still owes the subscription where the database's clock is ahead.
+    /// Boxed: cold state that would otherwise grow every future that holds the subscription.
+    skew: Box<Skew>,
     _registration: Registration<DB>,
     /// Stops the lease keeper when the subscriber drops; `None` outside the lease form.
     _keeper: Option<DropGuard>,
@@ -228,7 +236,8 @@ pub struct InboxSubscriber<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
 /// What a claim loop waits for before its next claim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wait {
-    /// The poll interval, or a publish of the connection into the subscription's group.
+    /// The poll interval, or a publish of the connection into the subscription's group, or less
+    /// where a woken claim owes a look sooner.
     Interval,
     /// A second after a failed claim, whatever is published meanwhile: a persistent failure
     /// cannot spin the loop at the rate of the publishes.
@@ -291,6 +300,8 @@ pub(crate) struct ClaimBuffers<DB: QueueDatabase, Row: Events<DB>> {
     /// the claim committed its leases; empty otherwise. Wrapped because a connection is not
     /// `Sync`, and only the subscriber's own `&mut` reaches it.
     transactions: SyncWrapper<Vec<PoolTx<DB>>>,
+    /// The "now" the claim bound, read where a wake still owes a look.
+    sight: Sight,
 }
 
 impl<DB: QueueDatabase, Row: Events<DB>> Default for ClaimBuffers<DB, Row> {
@@ -300,6 +311,7 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for ClaimBuffers<DB, Row> {
             ids: Row::Ids::default(),
             advised: None,
             transactions: SyncWrapper::new(Vec::new()),
+            sight: Sight::default(),
         }
     }
 }
@@ -354,6 +366,7 @@ where
             settled: Box::leak(Box::default()),
             ahead: VecDeque::new(),
             wake: opened.wake,
+            skew: Box::default(),
             _registration: opened.registration,
             _keeper: opened.keeper,
             _mode: PhantomData,
@@ -378,10 +391,12 @@ where
     ) -> Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>> {
         loop {
             match self.wait.take() {
-                Some(Wait::Interval) => tokio::select! {
-                    () = tokio::time::sleep(self.queue.poll_interval) => {}
-                    () = self.wake.notified() => {}
-                    () = self.shared.stopping.cancelled() => return None,
+                Some(Wait::Interval) => match self.idle().await? {
+                    Ok(()) => {}
+                    Err(error) => {
+                        self.wait = Some(Wait::Interval);
+                        return Some(Err(error));
+                    }
                 },
                 Some(Wait::Failed) => tokio::select! {
                     () = tokio::time::sleep(CLAIM_RETRY) => {}
@@ -392,7 +407,11 @@ where
             if self.shared.is_closed() {
                 return None;
             }
+            self.claimed.sight = self.skew.sight();
             let claimed = self.claim_once(limit).await;
+            if matches!(claimed, Ok((_, count)) if count < limit) {
+                self.skew.saw(self.claimed.sight);
+            }
             match claimed {
                 Ok((taken, 0)) => {
                     self.end_empty(taken).await;
@@ -496,6 +515,7 @@ where
             holding: self.holding,
             beside: running,
             limit: self.flow.claim_limit(self.in_work()),
+            sight: self.skew.sight(),
             #[cfg(feature = "testing")]
             in_process: self
                 .shared
@@ -529,10 +549,12 @@ where
         loop {
             if claims.running() == 0 {
                 match self.wait.take() {
-                    Some(Wait::Interval) => tokio::select! {
-                        () = tokio::time::sleep(self.queue.poll_interval) => {}
-                        () = self.wake.notified() => {}
-                        () = self.shared.stopping.cancelled() => return None,
+                    Some(Wait::Interval) => match self.idle().await? {
+                        Ok(()) => {}
+                        Err(error) => {
+                            self.wait = Some(Wait::Interval);
+                            return Some(Err(error));
+                        }
                     },
                     Some(Wait::Failed) => tokio::select! {
                         () = tokio::time::sleep(CLAIM_RETRY) => {}
@@ -568,6 +590,7 @@ where
             match claimed {
                 Ok(taken) if buffers.rows.is_empty() => {
                     self.end_empty(taken).await;
+                    self.skew.saw(buffers.sight);
                     claims.put_back(buffers);
                     self.flow.found_nothing();
                     if claims.running() == 0 {
@@ -707,6 +730,8 @@ pub(crate) struct ClaimOne<DB: QueueDatabase, Row: Events<DB>> {
     beside: usize,
     /// The rows the claim takes.
     limit: usize,
+    /// Whether the claim reads the "now" it binds.
+    sight: Sight,
     /// The connection, where it runs in process.
     #[cfg(feature = "testing")]
     in_process: Option<Arc<Shared<DB>>>,
@@ -730,8 +755,10 @@ where
         holding,
         beside,
         limit,
+        sight,
         ..
     } = one;
+    buffers.sight = sight;
     // In process the claim runs on the test's clock, off a paused one, and in the harness's books.
     #[cfg(feature = "testing")]
     if let Some(shared) = one.in_process {
@@ -826,21 +853,22 @@ where
         ids,
         advised,
         transactions,
+        sight,
     } = claimed;
     let book = match holding {
         Holding::Transaction(closing) => {
-            return claim_locked::<DB, Row>(pool, closing, &cx, ids, rows)
+            return claim_locked::<DB, Row>(pool, closing, &cx, ids, rows, sight)
                 .await
                 .map(Taken::Locked);
         }
         Holding::Leases(book) => book,
         Holding::Advisory(book) => {
             let advised = advised.get_or_insert_with(Box::default);
-            claim_advised::<DB, Row>(pool, book, &cx, limit, beside, rows, advised).await?;
+            claim_advised::<DB, Row>(pool, book, &cx, limit, beside, rows, advised, sight).await?;
             return Ok(Taken::Advised);
         }
     };
-    let lease = claim_leased::<DB, Row>(pool, book.closing(), &cx, now, ids, rows).await?;
+    let lease = claim_leased::<DB, Row>(pool, book.closing(), &cx, now, ids, rows, sight).await?;
     // In transactional mode each row's delivery writes in a transaction of its own, opened once
     // the claim committed: the lease, not this transaction, keeps other claims off the row. A
     // transaction that fails to open fails the claim, and the rows it took return once their

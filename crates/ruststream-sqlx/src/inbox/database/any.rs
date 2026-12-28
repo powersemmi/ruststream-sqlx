@@ -153,6 +153,10 @@ impl Dialect for AnyDialect {
     fn count_claimable(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
         self.base().count_claimable(spec)
     }
+
+    fn database_now(&self) -> Option<Statement> {
+        self.base().database_now()
+    }
 }
 
 #[cfg(feature = "any")]
