@@ -39,11 +39,14 @@ async fn open_account(
 ) -> HandlerOutcome {
     // Through the pool: the line stays whatever the outcome. It comes first, because on SQLite
     // the delivery's transaction holds the database's write lock from its first write.
-    let _ = sqlx::query("INSERT INTO signup_log (email, attempt) VALUES (?, ?)")
+    if let Err(error) = sqlx::query("INSERT INTO signup_log (email, attempt) VALUES (?, ?)")
         .bind(&signup.email)
         .bind(attempt.and_then(|attempt| i64::try_from(attempt).ok()))
         .execute(&pool)
-        .await;
+        .await
+    {
+        tracing::warn!(subscription = "signups", email = %signup.email, %error, "the signup log did not take the line");
+    }
     // Through the transaction: the account commits with the acknowledgement, or not at all.
     let opened = sqlx::query("INSERT INTO accounts (email) VALUES (?)")
         .bind(&signup.email)

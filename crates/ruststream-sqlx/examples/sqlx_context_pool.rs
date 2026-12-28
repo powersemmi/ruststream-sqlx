@@ -38,11 +38,14 @@ async fn send(
 ) -> HandlerOutcome {
     let sent = deliver(sms, attempt).await;
     // The line commits on its own: a retry leaves it in place.
-    let _ = sqlx::query("INSERT INTO delivery_log (phone, sent) VALUES (?, ?)")
+    if let Err(error) = sqlx::query("INSERT INTO delivery_log (phone, sent) VALUES (?, ?)")
         .bind(&sms.phone)
         .bind(sent)
         .execute(&pool)
-        .await;
+        .await
+    {
+        tracing::warn!(subscription = "sms", phone = %sms.phone, %error, "the delivery log did not take the line");
+    }
     if sent {
         HandlerOutcome::ack()
     } else {
