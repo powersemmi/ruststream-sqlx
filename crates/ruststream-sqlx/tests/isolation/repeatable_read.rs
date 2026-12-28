@@ -13,8 +13,12 @@ use sqlx::{Error, FromRow, Pool};
 use super::{JOB, Job, LEASE, POLL, audit};
 use crate::live;
 
-/// Longer than half the lease: the broker extends the lease while the transaction is open.
-const OUTLASTS: Duration = Duration::from_millis(1200);
+/// The lease of the handler that waits for its extension, which comes at half of it.
+const EXTENDED_LEASE: Duration = Duration::from_secs(4);
+
+/// How long that handler waits for the extension before it gives up: under the ten seconds a
+/// publish waits for its delivery, so the test fails by what the handler saw.
+const DEADLINE: Duration = Duration::from_secs(8);
 
 /// The plain queue by lease, its transactions at REPEATABLE READ.
 #[derive(Debug, Inbox, FromRow)]
@@ -56,18 +60,45 @@ macro_rules! outlasting_an_extension {
         fn broker(pool: &Pool<Db>) -> SqlxBroker<Db> {
             SqlxBroker::new(pool.clone())
                 .poll_interval(POLL)
-                .lease(LEASE)
+                .lease(EXTENDED_LEASE)
                 .route::<Repeatable>("plain")
         }
 
+        /// Whether the lease of the one plain job moved, read beside the handler's transaction,
+        /// which keeps reading what it first found.
+        async fn extended(pool: &Pool<Db>) -> bool {
+            let expiry = || async {
+                sqlx::query_scalar::<_, DateTime<Utc>>("SELECT locked_until FROM plain_jobs")
+                    .fetch_one(pool)
+                    .await
+                    .expect("the lease reads")
+            };
+            let first = expiry().await;
+            tokio::time::timeout(DEADLINE, async {
+                while expiry().await <= first {
+                    tokio::time::sleep(POLL).await;
+                }
+            })
+            .await
+            .is_ok()
+        }
+
         #[subscriber(InboxQueue::<Repeatable>::new("plain"))]
-        async fn outlasting(job: &Job, Ctx(mut tx): Ctx<keys::Tx<Db>>) -> HandlerOutcome {
+        async fn outlasting(
+            job: &Job,
+            Ctx(mut tx): Ctx<keys::Tx<Db>>,
+            Ctx(pool): Ctx<keys::Pool<Db>>,
+        ) -> HandlerOutcome {
             sqlx::raw_sql(audit(job, "outlasted"))
                 .execute(&mut *tx)
                 .await
                 .expect("the audit row writes");
-            // The handler's own work, long enough for the broker to extend the lease.
-            tokio::time::sleep(OUTLASTS).await;
+            if !extended(&pool).await {
+                sqlx::raw_sql(audit(job, "never extended"))
+                    .execute(&mut *tx)
+                    .await
+                    .expect("the audit row writes");
+            }
             HandlerOutcome::ack()
         }
 
@@ -83,14 +114,14 @@ macro_rules! outlasting_an_extension {
                 .publish()
                 .await
                 .expect("the publish settles");
-            let notes: Vec<String> = sqlx::query_scalar("SELECT note FROM audit")
+            let notes: Vec<String> = sqlx::query_scalar("SELECT note FROM audit ORDER BY note DESC")
                 .fetch_all(&db.pool)
                 .await
                 .expect("the audit reads");
             assert_eq!(
                 notes,
                 ["outlasted"],
-                "the acknowledgement found the extended lease and kept the handler's write"
+                "the lease was extended, and the acknowledgement found it and kept the handler's write"
             );
             assert_eq!(db.count("plain_jobs").await, 0, "and finished the job");
             tb.shutdown().await.expect("the app stops");
