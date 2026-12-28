@@ -93,6 +93,7 @@ In the lease form a pool of `n + 1` lets every free worker of `workers(n)` claim
 Each instance reads "now" from its host's clock to claim, delay and lease rows ([Time](../components/time/index.md)).
 The hosts that serve one table keep their clocks in step, well within a lease, as NTP does.
 Where they cannot, a table on [`DatabaseClock`](../components/time/database-clock.md) reads the database's clock in every statement; the lease form keeps the host's clock, so such a table takes the row lock or the advisory lock form.
+A database whose clock is ahead makes a new row come late by the difference ([Waking](../architecture/queues/waking.md#a-database-clock-that-is-ahead)).
 
 ## Testing
 

@@ -43,6 +43,22 @@ wake-up costs a publish one atomic operation per subscription it wakes, and a su
 per message. A row the service writes itself, with its own SQL or through a handler's `Tx`, wakes
 nobody: it waits for the poll interval, or for a notification.
 
+## A database clock that is ahead
+
+The database stamps a new row with its own time, and the subscription claims by its host's clock.
+Where the database is ahead, a woken claim arrives before the row is due. A woken claim that takes
+fewer rows than it asked for therefore claims once more when the difference has passed since the
+last wake, and never later than the poll interval. A clock coarser than that wait, such as one in
+whole seconds, can still read an earlier time: the claim is then repeated, each wait twice the last.
+The subscription learns the difference from the database's clock, asked at most once a minute, and
+only after such a claim. Where the clocks agree or the database is behind, the claim has seen every
+announced row and nothing more happens.
+
+A row can so arrive as late as the clocks differ. Two cases still wait for the poll: a row whose
+time another host stamped with a clock that is ahead, and a column without fractions of a second,
+which rounds up by as much as half a second. A clock that drifts or steps within the minute leaves
+the difference outdated by that step: a row may wait for the poll until the next question.
+
 ## LISTEN/NOTIFY
 
 On PostgreSQL, [`listen_notify`](api:ruststream_sqlx::SqlxBroker::listen_notify) makes subscriptions
