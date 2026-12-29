@@ -265,7 +265,9 @@ async fn announces_its_publish(tb: TestApp<()>, pool: &PgPool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_publish_announces_its_row_to_other_processes() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
@@ -275,7 +277,9 @@ async fn a_publish_announces_its_row_to_other_processes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_in_process_publish_announces_its_row_too() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start(app(&db.pool)).await.expect("the app starts");
     announces_its_publish(tb, &db.pool).await;
     db.finish().await;
@@ -326,7 +330,9 @@ async fn a_lost_listening_connection_listens_again_and_wakes_every_subscription(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_leaves_no_session_listening() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
@@ -418,7 +424,8 @@ counted!(Early, Ahead, "a", counted_early);
 
 /// The claims the counting rows ran.
 async fn claims(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT last_value FROM claims")
+    // Before its first `nextval` a sequence already reads the value that one will return.
+    sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM claims")
         .fetch_one(pool)
         .await
         .expect("the sequence reads")
@@ -459,6 +466,8 @@ async fn claims_per_wake(db: &live::Database<Db>, app: RustStream, expected: i64
     brought
 }
 
+/// A database with the sequence the rows of [`counted!`] claim through: without it each of their
+/// claims fails.
 async fn counting_database() -> Option<live::Database<Db>> {
     let db = database().await?;
     sqlx::query("CREATE SEQUENCE claims")
@@ -797,7 +806,7 @@ async fn a_woken_claim_that_read_its_time_past_the_lead_is_the_only_one() {
         .await
         .expect("the app starts");
     asleep(&db.pool, 1).await;
-    // The first wake asks for the lead of the database, about the second the host is behind.
+    // The first wake asks for the lead of the database, about `LEAD`.
     let before = claims(&db.pool).await;
     wake(&db.pool).await;
     live::until("the claims of the wake", async || {
