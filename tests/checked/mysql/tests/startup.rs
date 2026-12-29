@@ -102,6 +102,8 @@ async fn the_broker_prepares_at_startup_the_texts_the_derive_checked() {
         .filter(|text| !checked.contains(*text))
         // What no struct determines: the server's version, which the dialect checks at startup.
         .filter(|text| *text != "SELECT VERSION()")
+        // Nor the question about the database's clock, which reads no table.
+        .filter(|text| *text != "SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01', UTC_TIMESTAMP(6))")
         // This query lists what the connection prepared, and is prepared itself.
         .filter(|text| !text.contains("prepared_statements_instances"))
         .collect();
