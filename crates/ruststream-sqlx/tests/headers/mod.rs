@@ -23,6 +23,3 @@ use std::time::Duration;
 
 /// How long a subscription waits after a claim that found its queue short.
 const POLL: Duration = Duration::from_millis(20);
-
-/// How long a test lets the claim loop run: every row it wrote settles in it, a retried one twice.
-const SETTLED: Duration = Duration::from_millis(300);

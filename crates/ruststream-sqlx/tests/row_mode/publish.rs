@@ -8,7 +8,7 @@ use ruststream_sqlx::Repository;
 use ruststream_sqlx::prelude::*;
 use sqlx::Pool;
 
-use super::{POLL, SETTLED};
+use super::POLL;
 use crate::live;
 
 /// A recipient on its way to the mail queue, as the bytes the table's `Publish` reads; no codec
@@ -61,7 +61,7 @@ live::matrix! {
                     .include(send)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("both rows settle");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         let sent = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("mail")
@@ -96,7 +96,7 @@ live::matrix! {
                     .include(send)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("every row settles");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         let mut sent: Vec<String> = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("mail")

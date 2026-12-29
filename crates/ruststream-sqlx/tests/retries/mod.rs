@@ -48,7 +48,9 @@ live::matrix! {
         HandlerOutcome::retry()
     }
 
-    async fn run(app: RustStream, to: &str) -> TestApp<()> {
+    /// Starts `app`, publishes a task to `to`, and waits until its subscription took it `calls`
+    /// times.
+    async fn run(app: RustStream, to: &str, calls: usize) -> TestApp<()> {
         let tb = TestApp::start_live(app).await.expect("the app starts");
         tb.broker::<SqlxBroker<Db>>()
             .message(&Task { n: 1 })
@@ -56,9 +58,7 @@ live::matrix! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(800))
-            .await
-            .expect("the retries settle");
+        live::called!(tb, SqlxBroker<Db>, to, calls);
         tb
     }
 
@@ -71,7 +71,7 @@ live::matrix! {
                     .max_attempts(nonzero!(3u32))
                     .dead_letter("emails.dead")
             });
-        let tb = run(app, "emails").await;
+        let tb = run(app, "emails", 3).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("emails")
             .assert_called(3);
@@ -96,7 +96,7 @@ live::matrix! {
                     .max_attempts(nonzero!(2u32))
                     .dead_letter("plain_jobs_dead")
             });
-        let tb = run(app, "plain").await;
+        let tb = run(app, "plain", 2).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("plain")
             .assert_called(2);
@@ -118,7 +118,7 @@ live::matrix! {
                     .max_attempts(nonzero!(1u32))
                     .dead_letter("emails.dead")
             });
-        let tb = run(app, "emails").await;
+        let tb = run(app, "emails", 1).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("emails")
             .assert_called_once();
@@ -210,7 +210,7 @@ live::matrix! {
                     .max_attempts(nonzero!(2u32))
                     .dead_letter("emails.dead")
             });
-        let tb = run(app, "emails").await;
+        let tb = run(app, "emails", 2).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("emails")
             .assert_called(2);
@@ -235,7 +235,7 @@ live::matrix! {
                     .max_attempts(nonzero!(2u32))
                     .dead_letter("unreadable_jobs_dead")
             });
-        let tb = run(app, "unreadable").await;
+        let tb = run(app, "unreadable", 2).await;
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("unreadable")

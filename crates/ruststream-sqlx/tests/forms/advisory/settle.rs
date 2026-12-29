@@ -2,7 +2,7 @@
 //! acknowledgement, a retry, a delayed retry, a dead letter and a handler's panic each leave the
 //! database without a lock of the broker.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ruststream::prelude::*;
 use ruststream::testing::{Outcome, TestApp};
@@ -12,6 +12,9 @@ use sqlx::Pool;
 
 use super::{Email, POLL, assert_no_lock, email};
 use crate::live;
+
+/// The delay of the retry a test waits out.
+const DELAY: Duration = Duration::from_millis(300);
 
 live::advisory_stands! {
     fn broker(pool: &Pool<Db>) -> SqlxBroker<Db> {
@@ -99,9 +102,7 @@ live::advisory_stands! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the retry settles");
+        live::called!(tb, SqlxBroker<Db>, "plain", 2);
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("plain")
@@ -144,7 +145,7 @@ live::advisory_stands! {
     #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     async fn later(_email: &Email, Ctx(attempt): Ctx<Attempt>) -> HandlerOutcome {
         match attempt {
-            Some(1) => HandlerOutcome::retry_after(Duration::from_millis(300)),
+            Some(1) => HandlerOutcome::retry_after(DELAY),
             Some(2) => HandlerOutcome::ack(),
             _ => HandlerOutcome::drop(),
         }
@@ -166,22 +167,25 @@ live::advisory_stands! {
                     .dead_letter("plain_jobs_dead")
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
+        let published = Instant::now();
         tb.broker::<SqlxBroker<Db>>()
             .message(&email())
             .to("emails")
             .publish()
             .await
             .expect("the publish settles");
-        assert!(db.email_waits().await, "the delayed row waits for its time in the table");
         tb.broker::<SqlxBroker<Db>>()
             .message(&email())
             .to("plain")
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(600))
-            .await
-            .expect("the redeliveries settle");
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
+        assert!(
+            published.elapsed() >= DELAY,
+            "the delayed row waits for its time"
+        );
+        live::called!(tb, SqlxBroker<Db>, "plain", 2);
         let emails = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("emails")
@@ -221,9 +225,7 @@ live::advisory_stands! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the retry settles");
+        live::called!(tb, SqlxBroker<Db>, "plain", 2);
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("plain")

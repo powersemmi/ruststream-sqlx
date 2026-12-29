@@ -25,7 +25,9 @@ use std::future::Future;
 use std::process;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+use ruststream::testing::TestApp;
 use sqlx::{Database as Backend, Pool};
 
 pub(crate) use batches::{NextBatch, handed_over};
@@ -101,6 +103,53 @@ pub(crate) async fn unpaused<T>(read: impl Future<Output = T>) -> T {
     tokio::time::pause();
     value
 }
+
+/// The longest a test waits for a state it checks: a hang becomes a failure.
+pub(crate) const GUARD: Duration = Duration::from_secs(30);
+
+/// Waits until `check` holds, looking again after each yield to the runtime.
+///
+/// For what a live harness does not wait for: a row the server hands over again, a row the test or
+/// a handler wrote with SQL of its own.
+///
+/// # Panics
+///
+/// Panics when it did not hold within [`GUARD`], naming `what`.
+pub(crate) async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
+    let wait = async {
+        while !check().await {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(GUARD, wait)
+        .await
+        .unwrap_or_else(|_| panic!("{what} within {GUARD:?}"));
+}
+
+/// Waits until `check` holds, and then until the deliveries behind it are settled.
+pub(crate) async fn settled_when<S: Send + Sync + 'static>(
+    tb: &TestApp<S>,
+    what: &str,
+    check: impl AsyncFnMut() -> bool,
+) {
+    until(what, check).await;
+    tb.settle().await.expect("the deliveries settle");
+}
+
+/// Waits until the subscription `$name` of the broker `$broker` was called `$calls` times, and
+/// each of those deliveries is settled.
+macro_rules! called {
+    ($tb:ident, $broker:ty, $name:expr, $calls:expr) => {{
+        let name = $name;
+        let calls: usize = $calls;
+        let what = format!("{calls} calls of `{name}`");
+        $crate::live::settled_when(&$tb, &what, async || {
+            $tb.broker::<$broker>().subscriber(name).outcomes().len() >= calls
+        })
+        .await;
+    }};
+}
+pub(crate) use called;
 
 /// The name of a fresh test database, one no other test on the stand holds.
 ///

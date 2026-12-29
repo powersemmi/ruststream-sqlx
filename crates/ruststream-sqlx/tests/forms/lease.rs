@@ -434,9 +434,7 @@ live::stands! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the retries settle");
+        live::called!(tb, SqlxBroker<Db>, "plain", 2);
         // Two deliveries, read as attempts 1 and 2: the second retry spent the row's attempts.
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()

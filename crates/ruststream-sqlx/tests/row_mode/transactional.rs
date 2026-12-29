@@ -6,7 +6,7 @@ use ruststream::testing::TestApp;
 use ruststream_sqlx::prelude::*;
 use sqlx::{AssertSqlSafe, Pool};
 
-use super::{POLL, SETTLED};
+use super::POLL;
 use crate::live;
 
 /// The audit row noting that the mail `job_id` went to `recipient` at `attempt`, written as text
@@ -58,7 +58,7 @@ live::matrix! {
                 b.include(sent.transactional())
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("both deliveries settle");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         let lent = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("mail")

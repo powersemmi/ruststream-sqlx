@@ -145,9 +145,7 @@ live::matrix! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the retry settles");
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
         // The first delivery read 1, so it retried; the second read 2 and acknowledged.
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
@@ -273,9 +271,7 @@ mod other_column_types {
                 .publish()
                 .await
                 .expect("the publish settles");
-            tb.advance(Duration::from_millis(500))
-                .await
-                .expect("the retry settles");
+            live::called!(tb, SqlxBroker<Db>, "texts", 2);
             // The retry counted the attempt by the row's `INTEGER` id, and the text reached the
             // codec.
             let outcomes = tb
