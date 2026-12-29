@@ -106,6 +106,10 @@ trait Locks: Database {
     /// by the database and the key. `None` where the database keeps no locks, as SQLite does,
     /// whose keys in work live in the process.
     fn locked(pool: &Pool<Self>, key: &str) -> impl Future<Output = Option<bool>> + Send;
+
+    /// Whether a statement of the database `pool` reaches waits for a row another transaction
+    /// holds. SQLite keeps no row locks.
+    fn waits_for_a_row(pool: &Pool<Self>) -> impl Future<Output = bool> + Send;
 }
 
 #[cfg(feature = "postgres")]
@@ -120,6 +124,17 @@ impl Locks for sqlx::Postgres {
         .expect("the locks read");
         Some(held > 0)
     }
+
+    async fn waits_for_a_row(pool: &Pool<Self>) -> bool {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+             AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("the sessions read");
+        waiting > 0
+    }
 }
 
 #[cfg(feature = "mysql")]
@@ -128,12 +143,31 @@ impl Locks for sqlx::MySql {
         let name = live::mysql::lock_name(pool, key).await;
         Some(live::mysql::lock_held(pool, &name).await)
     }
+
+    async fn waits_for_a_row(pool: &Pool<Self>) -> bool {
+        // The server refreshes `innodb_trx` only when nothing read it for 100 ms, so a test that
+        // asks without a pause reads the same rows for ever.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM information_schema.innodb_trx t \
+             JOIN information_schema.processlist p ON p.id = t.trx_mysql_thread_id \
+             WHERE p.db = DATABASE() AND t.trx_state = 'LOCK WAIT'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("the transactions read");
+        waiting > 0
+    }
 }
 
 #[cfg(feature = "sqlite")]
 impl Locks for sqlx::Sqlite {
     fn locked(_: &Pool<Self>, _: &str) -> impl Future<Output = Option<bool>> + Send {
         ready(None)
+    }
+
+    fn waits_for_a_row(_: &Pool<Self>) -> impl Future<Output = bool> + Send {
+        ready(false)
     }
 }
 
@@ -315,9 +349,12 @@ mod held_back {
                 .expect("the subscription opens");
             {
                 let mut deliveries = pin!(subscriber.stream());
-                let waited =
-                    tokio::time::timeout(Duration::from_millis(500), deliveries.next()).await;
-                assert!(waited.is_err(), "the claim waits in its take: {waited:?}");
+                tokio::select! {
+                    next = deliveries.next() => panic!("the claim waits in its take: {next:?}"),
+                    () = live::until("the take waits for the row", async || {
+                        Db::waits_for_a_row(&db.pool).await
+                    }) => {}
+                }
             }
             // The stream is gone, and the claim with it.
             drop(subscriber);

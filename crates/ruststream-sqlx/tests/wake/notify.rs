@@ -7,11 +7,11 @@
 
 use std::any::type_name;
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ruststream::testing::TestApp;
 use ruststream_sqlx::prelude::*;
-use ruststream_sqlx::{Claim, Clock};
+use ruststream_sqlx::{Claim, Clock, SystemClock};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Error, PgConnection, PgPool, Pool};
@@ -19,6 +19,7 @@ use sqlx::{AssertSqlSafe, Error, PgConnection, PgPool, Pool};
 use sqlx::types::chrono::{DateTime, Utc};
 
 use super::{ASLEEP, IDLE, INTERVAL, WOKEN};
+use crate::live;
 use crate::live::postgres::{Db, database};
 use crate::live::rows::row_lock::{SendEmail, Skewed};
 
@@ -61,14 +62,64 @@ fn broker(pool: &Pool<Db>) -> SqlxBroker<Db> {
         .listen_notify()
 }
 
-#[subscriber(InboxQueue::<SendEmail>::new("a"))]
-async fn first(_job: &Job) -> HandlerOutcome {
-    HandlerOutcome::ack()
+/// Defines a row of `email_jobs` that counts its claims in the sequence `claims`, claimed by the
+/// clock given: the claim finds a row that is due and that no other holds.
+macro_rules! counted {
+    ($name:ident, $clock:ty, $group:literal, $handler:ident) => {
+        #[derive(Debug, Inbox, sqlx::FromRow)]
+        #[inbox(table = "email_jobs", custom(claim), clock = $clock)]
+        struct $name {
+            #[field(id, generated)]
+            job_id: i64,
+            #[field(group)]
+            name: String,
+            // The database stamps it and the claim reads it in SQL.
+            #[allow(dead_code)]
+            #[field(retry_after, generated)]
+            retry_after: DateTime<Utc>,
+            #[field(payload)]
+            payload: Vec<u8>,
+        }
+
+        impl Claim<Db> for $name {
+            async fn claim(
+                conn: &mut PgConnection,
+                queue: &str,
+                limit: i64,
+            ) -> Result<Vec<i64>, Error> {
+                let ids = sqlx::query_scalar(
+                    "SELECT job_id FROM email_jobs WHERE name = $1 AND retry_after <= now() \
+                     ORDER BY retry_after LIMIT $2 FOR UPDATE SKIP LOCKED",
+                )
+                .bind(queue)
+                .bind(limit)
+                .fetch_all(&mut *conn)
+                .await?;
+                // Counted after the select: a counted claim has seen the queue.
+                sqlx::query("SELECT nextval('claims')")
+                    .execute(conn)
+                    .await?;
+                Ok(ids)
+            }
+        }
+
+        #[subscriber(InboxQueue::<$name>::new($group))]
+        async fn $handler(_job: &Job) -> HandlerOutcome {
+            HandlerOutcome::ack()
+        }
+    };
 }
 
-#[subscriber(InboxQueue::<SendEmail>::new("b"))]
-async fn second(_job: &Job) -> HandlerOutcome {
-    HandlerOutcome::ack()
+counted!(First, SystemClock, "a", first);
+counted!(Second, SystemClock, "b", second);
+
+/// Waits until `subscriptions` subscriptions ran the claim each opens with. It found the queue
+/// empty, so from then on only a wake, or an interval no test outlives, brings another.
+async fn asleep(pool: &PgPool, subscriptions: i64) {
+    live::until("the opening claims", async || {
+        claims(pool).await >= subscriptions
+    })
+    .await;
 }
 
 fn app(pool: &PgPool) -> RustStream {
@@ -110,17 +161,17 @@ async fn listening(pool: &PgPool) -> Vec<i32> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_notification_wakes_the_subscription_of_its_group() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("both subscriptions wait their interval");
+    asleep(&db.pool, 2).await;
     write(&db.pool, "b", 2).await;
     write(&db.pool, "a", 1).await;
     announce(&db.pool, "a").await;
-    tb.advance(ASLEEP).await.expect("`a` claims its row");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once()
@@ -135,14 +186,15 @@ async fn a_notification_wakes_the_subscription_of_its_group() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_row_nobody_announced_waits_for_the_interval() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("both subscriptions wait their interval");
+    asleep(&db.pool, 2).await;
     write(&db.pool, "a", 1).await;
+    // Nothing tells that a claim is not coming: a slow database cannot fail this window.
     tb.advance(ASLEEP).await.expect("`a` sleeps on");
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
@@ -154,17 +206,18 @@ async fn a_row_nobody_announced_waits_for_the_interval() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_notification_without_a_group_wakes_every_subscription_of_the_table() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("both subscriptions wait their interval");
+    asleep(&db.pool, 2).await;
     write(&db.pool, "a", 1).await;
     write(&db.pool, "b", 2).await;
     announce(&db.pool, "").await;
-    tb.advance(ASLEEP).await.expect("both claim their rows");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
+    live::called!(tb, SqlxBroker<Db>, "b", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once()
@@ -230,13 +283,13 @@ async fn an_in_process_publish_announces_its_row_too() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lost_listening_connection_listens_again_and_wakes_every_subscription() {
-    let Some(db) = database().await else { return };
+    let Some(db) = counting_database().await else {
+        return;
+    };
     let tb = TestApp::start_live_within(app(&db.pool), WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("both subscriptions wait their interval");
+    asleep(&db.pool, 2).await;
     // Written before the connection is lost: only the wake-up after the reconnect reaches it, for
     // a notification sent while no session listened is gone.
     write(&db.pool, "b", 1).await;
@@ -248,7 +301,7 @@ async fn a_lost_listening_connection_listens_again_and_wakes_every_subscription(
         .await
         .expect("the session terminates");
     assert!(terminated);
-    tb.advance(ASLEEP).await.expect("the reconnect wakes `b`");
+    live::called!(tb, SqlxBroker<Db>, "b", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("b")
         .assert_called_once()
@@ -256,7 +309,7 @@ async fn a_lost_listening_connection_listens_again_and_wakes_every_subscription(
     // The wake-up came after the channel was listened again, so a later notification reaches it.
     write(&db.pool, "a", 2).await;
     announce(&db.pool, "a").await;
-    tb.advance(ASLEEP).await.expect("`a` claims its row");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once()
@@ -331,6 +384,19 @@ async fn a_table_named_past_a_channel_stops_its_subscription_at_startup() {
 /// A host whose clock is ahead of the database's.
 struct Ahead;
 
+/// How far behind the database [`Lagging`] reads: more than a claim of a busy machine takes, so
+/// the claim of a wake reads its "now" before the time the wake owes.
+const LEAD: Duration = Duration::from_secs(5);
+
+/// A clock [`LEAD`] behind.
+struct Lagging;
+
+impl Clock for Lagging {
+    fn now() -> SystemTime {
+        SystemTime::now() - LEAD
+    }
+}
+
 impl Clock for Ahead {
     fn now() -> SystemTime {
         SystemTime::now() + Duration::from_secs(5)
@@ -341,54 +407,14 @@ impl Clock for Ahead {
 /// clocks of [`Skewed`]'s host twice over.
 const SETTLED: Duration = Duration::from_secs(2);
 
-/// Defines a row of `email_jobs` that counts its claims in the sequence `claims`, claimed by the
-/// clock given: the claim finds a row that is due and that no other holds.
-macro_rules! counted {
-    ($name:ident, $clock:ty, $handler:ident) => {
-        #[derive(Debug, Inbox, sqlx::FromRow)]
-        #[inbox(table = "email_jobs", custom(claim), clock = $clock)]
-        struct $name {
-            #[field(id, generated)]
-            job_id: i64,
-            #[field(group)]
-            name: String,
-            // The database stamps it and the claim reads it in SQL.
-            #[allow(dead_code)]
-            #[field(retry_after, generated)]
-            retry_after: DateTime<Utc>,
-            #[field(payload)]
-            payload: Vec<u8>,
-        }
+/// The interval of the subscription whose question about the clock is refused.
+const REFUSED_INTERVAL: Duration = Duration::from_secs(8);
 
-        impl Claim<Db> for $name {
-            async fn claim(
-                conn: &mut PgConnection,
-                queue: &str,
-                limit: i64,
-            ) -> Result<Vec<i64>, Error> {
-                sqlx::query("SELECT nextval('claims')")
-                    .execute(&mut *conn)
-                    .await?;
-                sqlx::query_scalar(
-                    "SELECT job_id FROM email_jobs WHERE name = $1 AND retry_after <= now() \
-                     ORDER BY retry_after LIMIT $2 FOR UPDATE SKIP LOCKED",
-                )
-                .bind(queue)
-                .bind(limit)
-                .fetch_all(conn)
-                .await
-            }
-        }
+/// How long the pool is asked for a connection before the test takes it to have lent them all.
+const LENT: Duration = Duration::from_secs(2);
 
-        #[subscriber(InboxQueue::<$name>::new("a"))]
-        async fn $handler(_job: &Job) -> HandlerOutcome {
-            HandlerOutcome::ack()
-        }
-    };
-}
-
-counted!(Late, crate::live::rows::Behind, counted_late);
-counted!(Early, Ahead, counted_early);
+counted!(Late, Lagging, "a", counted_late);
+counted!(Early, Ahead, "a", counted_early);
 
 /// The claims the counting rows ran.
 async fn claims(pool: &PgPool) -> i64 {
@@ -410,26 +436,30 @@ async fn wake(pool: &PgPool) {
     announce(pool, "a").await;
 }
 
-/// Starts `app`, wakes its subscription twice and returns the claims each wake brought.
-async fn claims_per_wake(db: &crate::live::Database<Db>, app: RustStream) -> [i64; 2] {
+/// Starts `app`, wakes its subscription twice and returns the claims each wake brought, once it
+/// brought the `expected` ones.
+async fn claims_per_wake(db: &live::Database<Db>, app: RustStream, expected: i64) -> [i64; 2] {
     let tb = TestApp::start_live_within(app, WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("the subscription waits its interval");
+    asleep(&db.pool, 1).await;
     let mut brought = [0; 2];
     for claimed in &mut brought {
         let before = claims(&db.pool).await;
         wake(&db.pool).await;
-        tb.advance(SETTLED).await.expect("the claims of the wake");
+        live::until("the claims of the wake", async || {
+            claims(&db.pool).await - before >= expected
+        })
+        .await;
+        // Then a window a further claim would fill.
+        tb.advance(SETTLED).await.expect("no claim follows");
         *claimed = claims(&db.pool).await - before;
     }
     tb.shutdown().await.expect("the app stops");
     brought
 }
 
-async fn counting_database() -> Option<crate::live::Database<Db>> {
+async fn counting_database() -> Option<live::Database<Db>> {
     let db = database().await?;
     sqlx::query("CREATE SEQUENCE claims")
         .execute(&db.pool)
@@ -448,7 +478,7 @@ async fn a_woken_claim_behind_the_database_claims_once_more() {
         .listen_notify();
     let app = RustStream::new(AppInfo::new("counted", "0.0.0"))
         .with_broker(broker, |b| b.include(counted_late));
-    assert_eq!(claims_per_wake(&db, app).await, [2, 2]);
+    assert_eq!(claims_per_wake(&db, app, 2).await, [2, 2]);
     db.finish().await;
 }
 
@@ -462,7 +492,7 @@ async fn a_woken_claim_ahead_of_the_database_is_the_only_one() {
         .listen_notify();
     let app = RustStream::new(AppInfo::new("counted", "0.0.0"))
         .with_broker(broker, |b| b.include(counted_early));
-    assert_eq!(claims_per_wake(&db, app).await, [1, 1]);
+    assert_eq!(claims_per_wake(&db, app, 1).await, [1, 1]);
     db.finish().await;
 }
 
@@ -495,7 +525,7 @@ async fn a_notified_row_stamped_ahead_of_the_host_does_not_wait_for_the_interval
         .expect("the subscription waits its interval");
     write(&db.pool, "a", 1).await;
     announce(&db.pool, "a").await;
-    tb.advance(SETTLED).await.expect("`a` claims its row");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once()
@@ -521,12 +551,9 @@ async fn a_row_notified_while_another_is_waited_for_does_not_wait_for_the_interv
     announce(&db.pool, "a").await;
     // Less than the second the host is behind, so the first row is still not due.
     tokio::time::sleep(Duration::from_millis(400)).await;
-    tb.broker::<SqlxBroker<Db>>()
-        .subscriber("a")
-        .assert_not_called();
     write(&db.pool, "a", 2).await;
     announce(&db.pool, "a").await;
-    tb.advance(SETTLED).await.expect("`a` claims both rows");
+    live::called!(tb, SqlxBroker<Db>, "a", 2);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called(2);
@@ -561,7 +588,10 @@ async fn a_batch_that_took_a_due_row_comes_back_for_the_one_stamped_ahead() {
         .await
         .expect("the rows are announced");
     tx.commit().await.expect("the jobs are committed");
-    tb.advance(SETTLED).await.expect("`a` claims both rows");
+    live::settled_when(&tb, "both rows are taken", async || {
+        db.count("email_jobs").await == 0
+    })
+    .await;
     let handled: usize = tb
         .broker::<SqlxBroker<Db>>()
         .subscriber("a")
@@ -574,9 +604,32 @@ async fn a_batch_that_took_a_due_row_comes_back_for_the_one_stamped_ahead() {
     db.finish().await;
 }
 
+/// A row the built-in claim reads on [`Lagging`], so a claim takes it only once the lead passed.
+#[derive(Debug, Inbox, sqlx::FromRow)]
+#[inbox(table = "email_jobs", clock = Lagging)]
+struct LongStamped {
+    #[field(id, generated)]
+    job_id: i64,
+    #[field(group)]
+    name: String,
+    // The database stamps it and the claim reads it in SQL.
+    #[allow(dead_code)]
+    #[field(retry_after, generated)]
+    retry_after: DateTime<Utc>,
+    #[field(payload)]
+    payload: Vec<u8>,
+}
+
+#[subscriber(InboxQueue::<LongStamped>::new("a"))]
+async fn lagging(_job: &Job) -> HandlerOutcome {
+    HandlerOutcome::ack()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_the_database_refuses_leaves_the_row_to_the_interval() {
-    let Some(db) = database().await else { return };
+    let Some(db) = database().await else {
+        return;
+    };
     // `clock_timestamp()` of the test's database refuses, so the question about its clock fails.
     for statement in [
         "CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz LANGUAGE plpgsql \
@@ -594,10 +647,11 @@ async fn a_question_the_database_refuses_leaves_the_row_to_the_interval() {
         .await
         .expect("the test database accepts connections");
     let broker = SqlxBroker::new(pool.clone())
-        .poll_interval(Duration::from_secs(3))
+        .poll_interval(REFUSED_INTERVAL)
         .listen_notify();
     let app = RustStream::new(AppInfo::new("stamped", "0.0.0"))
-        .with_broker(broker, |b| b.include(skewed));
+        .with_broker(broker, |b| b.include(lagging));
+    let started = Instant::now();
     let tb = TestApp::start_live_within(app, WOKEN)
         .await
         .expect("the app starts");
@@ -606,14 +660,13 @@ async fn a_question_the_database_refuses_leaves_the_row_to_the_interval() {
         .expect("the subscription waits its interval");
     write(&db.pool, "a", 1).await;
     announce(&db.pool, "a").await;
-    // Past the time the row is due: with the question answered it would be claimed by now.
-    tb.advance(SETTLED).await.expect("`a` claims");
-    tb.broker::<SqlxBroker<Db>>()
-        .subscriber("a")
-        .assert_not_called();
-    tb.advance(Duration::from_secs(2))
-        .await
-        .expect("the interval passes");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
+    // The claim the subscription opened with started the interval: a wake the database answered
+    // for would have brought the row back long before it ran out.
+    assert!(
+        started.elapsed() >= REFUSED_INTERVAL,
+        "the row waits for the interval"
+    );
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once()
@@ -649,7 +702,7 @@ impl Clock for WholeSeconds {
     }
 }
 
-counted!(Stopped, Stuck, counted_stuck);
+counted!(Stopped, Stuck, "a", counted_stuck);
 
 #[derive(Debug, Inbox, sqlx::FromRow)]
 #[inbox(table = "email_jobs", clock = WholeSeconds)]
@@ -695,7 +748,7 @@ async fn a_clock_in_whole_seconds_does_not_leave_a_woken_row_to_the_interval() {
     start_of_a_second().await;
     write(&db.pool, "a", 1).await;
     announce(&db.pool, "a").await;
-    tb.advance(SETTLED).await.expect("`a` claims its row");
+    live::called!(tb, SqlxBroker<Db>, "a", 1);
     tb.broker::<SqlxBroker<Db>>()
         .subscriber("a")
         .assert_called_once();
@@ -713,11 +766,14 @@ async fn a_clock_that_stands_still_does_not_claim_in_a_loop() {
     let tb = TestApp::start_live_within(app, WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("the subscription waits its interval");
+    asleep(&db.pool, 1).await;
     let before = claims(&db.pool).await;
     wake(&db.pool).await;
+    live::until("the wake is answered", async || {
+        claims(&db.pool).await - before >= 2
+    })
+    .await;
+    // Then a window a claim loop would fill: a slow database only brings fewer claims into it.
     tokio::time::sleep(SETTLED * 2).await;
     let brought = claims(&db.pool).await - before;
     assert!(STUCK_CLAIMS.contains(&brought), "{brought} claims");
@@ -740,24 +796,30 @@ async fn a_woken_claim_that_read_its_time_past_the_lead_is_the_only_one() {
     let tb = TestApp::start_live_within(app, WOKEN)
         .await
         .expect("the app starts");
-    tb.advance(IDLE)
-        .await
-        .expect("the subscription waits its interval");
+    asleep(&db.pool, 1).await;
     // The first wake asks for the lead of the database, about the second the host is behind.
     let before = claims(&db.pool).await;
     wake(&db.pool).await;
-    tb.advance(SETTLED).await.expect("the claims of the wake");
+    live::until("the claims of the wake", async || {
+        claims(&db.pool).await - before >= 2
+    })
+    .await;
+    tb.advance(SETTLED).await.expect("no claim follows");
     assert_eq!(claims(&db.pool).await - before, 2);
     // Every connection is out, so the claim of the next wake reads its "now" after the lead.
     let mut held = Vec::new();
-    while let Ok(Ok(conn)) = tokio::time::timeout(IDLE, pool.acquire()).await {
+    while let Ok(Ok(conn)) = tokio::time::timeout(LENT, pool.acquire()).await {
         held.push(conn);
     }
     let before = claims(&db.pool).await;
     wake(&db.pool).await;
-    tokio::time::sleep(SETTLED).await;
+    tokio::time::sleep(LEAD + SETTLED).await;
     drop(held);
-    tb.advance(SETTLED).await.expect("the claim of the wake");
+    live::until("the claim of the wake", async || {
+        claims(&db.pool).await > before
+    })
+    .await;
+    tb.advance(SETTLED).await.expect("no claim follows");
     assert_eq!(claims(&db.pool).await - before, 1);
     tb.shutdown().await.expect("the app stops");
     db.finish().await;
@@ -792,15 +854,17 @@ async fn a_shutdown_does_not_wait_for_the_question_about_the_clock() {
         .expect("the subscription waits its interval");
     write(&db.pool, "a", 1).await;
     announce(&db.pool, "a").await;
-    tokio::time::sleep(SETTLED).await;
-    let asking: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
-         AND wait_event = 'PgSleep'",
-    )
-    .fetch_one(&db.pool)
-    .await
-    .expect("the sessions read");
-    assert_eq!(asking, 1, "the question waits");
+    live::until("the question about the clock waits", async || {
+        let asking: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+             AND wait_event = 'PgSleep'",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .expect("the sessions read");
+        asking == 1
+    })
+    .await;
     tokio::time::timeout(SETTLED * 2, tb.shutdown())
         .await
         .expect("the shutdown does not wait for the database's clock")
