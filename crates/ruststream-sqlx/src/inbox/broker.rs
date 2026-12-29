@@ -559,6 +559,7 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     /// #     fn insert(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> { dialect::Postgres.insert(spec) }
     /// #     fn begin(&self, opening: Opening) -> Result<Option<&'static str>, StatementError> { dialect::Postgres.begin(opening) }
     /// #     fn fifo_guard(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> { dialect::Postgres.fifo_guard(spec) }
+    /// #     fn database_now(&self) -> Option<Statement> { dialect::Postgres.database_now() }
     /// # }
     /// # impl RowLock for Audited {
     /// #     fn lock_claim(&self, spec: &TableSpec<'_>, shape: ClaimShape) -> Result<Statement, StatementError> { dialect::Postgres.lock_claim(spec, shape) }
@@ -709,6 +710,8 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     /// overrides it. A publish through this broker wakes the subscriptions of its table and group
     /// before then, and so does a notification with [`listen_notify`](Self::listen_notify)
     /// ([waking a subscription](https://powersemmi.github.io/ruststream-sqlx/latest/components/wake/)).
+    /// A woken subscription that claimed fewer rows than it asked for, on a database whose clock
+    /// is ahead of the host's, claims once more when the difference has passed.
     ///
     /// # Examples
     ///
@@ -891,6 +894,10 @@ impl<DB: QueueDatabase, D: Dialect + 'static> SqlxBroker<DB, D> {
     /// the statement each publish adds, and the lock, global to the server, that Postgres takes
     /// at the commit of each transaction that notifies, so those commits run one after another,
     /// which limits many concurrent writers.
+    ///
+    /// A row the database stamps with its own time comes due for the subscription as much later as
+    /// the database's clock is ahead: the woken claim that finds nothing comes back after that
+    /// difference, which the subscription asks the database for at most once a minute.
     ///
     /// A table whose qualified name is longer than Postgres's 63-byte channel names stops its
     /// subscription at startup with [`SqlxBrokerError::Declaration`].

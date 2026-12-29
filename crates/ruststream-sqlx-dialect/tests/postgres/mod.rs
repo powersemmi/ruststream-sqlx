@@ -258,3 +258,15 @@ fn the_new_errors_name_what_to_do() {
          declare `locked_until`"
     );
 }
+
+#[test]
+fn the_clock_is_read_as_microseconds_since_the_epoch() {
+    let statement = Postgres
+        .database_now()
+        .expect("a server has a clock of its own");
+    assert_eq!(
+        statement.sql(),
+        "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS bigint)"
+    );
+    assert_eq!(statement.params(), []);
+}

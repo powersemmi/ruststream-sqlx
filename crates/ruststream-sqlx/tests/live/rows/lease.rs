@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::str;
 
+use super::Behind;
 use chrono::{DateTime, Utc};
 use ruststream::OutgoingMessage;
 use ruststream_sqlx::dialect::{ClaimShape, Lease, Statement};
@@ -682,5 +683,81 @@ impl Fetch<MySql> for OrderMail {
 impl Fetch<Sqlite> for OrderMail {
     async fn fetch(conn: &mut SqliteConnection, ids: &[i64]) -> Result<Vec<Self>, Error> {
         order_fetch::sqlite(conn, ORDERED, ids).await
+    }
+}
+
+/// The email queue as a host behind the database reads it: the database stamps `retry_after`.
+#[derive(Debug, Inbox, FromRow)]
+#[inbox(table = "email_jobs", clock = Behind)]
+pub(crate) struct Skewed {
+    #[field(id, generated)]
+    pub(crate) job_id: i64,
+    #[field(group)]
+    pub(crate) name: String,
+    #[field(retry_after, generated)]
+    pub(crate) retry_after: DateTime<Utc>,
+    #[field(locked_until)]
+    pub(crate) locked_until: Option<DateTime<Utc>>,
+    #[field(payload)]
+    pub(crate) payload: Vec<u8>,
+}
+
+/// The ledger as such a host reads it: by priority, one group at a time.
+#[derive(Debug, Inbox, FromRow)]
+#[inbox(table = "ledger", clock = Behind)]
+pub(crate) struct SkewedEntry {
+    #[field(id, generated)]
+    pub(crate) id: i64,
+    #[field(group, fifo = true)]
+    pub(crate) account: String,
+    #[field(priority)]
+    pub(crate) priority: i16,
+    #[field(retry_after, generated)]
+    pub(crate) retry_after: DateTime<Utc>,
+    #[field(locked_until)]
+    pub(crate) locked_until: Option<DateTime<Utc>>,
+    #[field(payload)]
+    pub(crate) payload: Vec<u8>,
+}
+
+impl<DB> Publish<DB> for Skewed
+where
+    DB: QueueDatabase,
+    Self: Insert<DB::Connection>,
+{
+    async fn publish(
+        conn: &mut DB::Connection,
+        message: &OutgoingMessage<'_>,
+    ) -> Result<(), Error> {
+        let job = Self {
+            job_id: 0,
+            name: message.name().to_owned(),
+            // The database fills it in from its own clock.
+            retry_after: Utc::now(),
+            locked_until: None,
+            payload: message.payload().to_vec(),
+        };
+        job.insert(conn).await
+    }
+}
+
+impl<DB> Publish<DB> for SkewedEntry
+where
+    DB: QueueDatabase,
+    Self: Insert<DB::Connection>,
+{
+    async fn publish(
+        conn: &mut DB::Connection,
+        message: &OutgoingMessage<'_>,
+    ) -> Result<(), Error> {
+        let entry = Self {
+            id: 0,
+            account: message.name().to_owned(),
+            priority: PUBLISHED_PRIORITY,
+            retry_after: Utc::now(),
+            locked_until: None,
+            payload: message.payload().to_vec(),
+        };
+        entry.insert(conn).await
     }
 }

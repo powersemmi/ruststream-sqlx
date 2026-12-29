@@ -94,7 +94,7 @@ where
     /// it.
     pub(crate) fn now(&mut self, spec: &TableSpec<'_>) -> &mut Self {
         if spec.uses_database_clock() {
-            self.push(self.dialect.database_now())
+            self.push(self.dialect.clock())
         } else {
             self.param(Param::Now)
         }

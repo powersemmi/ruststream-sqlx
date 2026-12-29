@@ -6,11 +6,23 @@
 //! decodes. The mails have no payload: their handlers take the rows themselves, which a test writes
 //! through the generated insert.
 
+use std::time::{Duration, SystemTime};
+
+use ruststream_sqlx::Clock;
 use sqlx::{Database, Error, Executor};
 
 /// The priority a published ledger entry takes: a row written by hand with a smaller one goes
 /// ahead of it.
 pub(crate) const PUBLISHED_PRIORITY: i16 = 1;
+
+/// The clock of a host one second behind the database's.
+pub(crate) struct Behind;
+
+impl Clock for Behind {
+    fn now() -> SystemTime {
+        SystemTime::now() - Duration::from_secs(1)
+    }
+}
 
 /// Writes a job of `unreadable_jobs`, whatever the message: an integer where its struct reads
 /// bytes, so the row never decodes.

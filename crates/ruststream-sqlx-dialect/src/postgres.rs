@@ -126,7 +126,7 @@ impl BuiltIn for Postgres {
     /// `i16` field reads no `integer`; one `smallint` less keeps every integer column's type.
     const UNCOUNT: &'static str = " - 1::smallint";
 
-    fn database_now(&self) -> &'static str {
+    fn clock(&self) -> &'static str {
         DATABASE_NOW
     }
 
@@ -268,6 +268,13 @@ impl Dialect for Postgres {
 
     fn count_claimable(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
         self.count_claimable_statement(spec)
+    }
+
+    fn database_now(&self) -> Option<Statement> {
+        Some(Statement::new(
+            "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS bigint)",
+            [],
+        ))
     }
 }
 

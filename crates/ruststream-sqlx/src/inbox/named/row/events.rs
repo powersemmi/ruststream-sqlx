@@ -2,7 +2,7 @@
 //! and the events it leaves to the crate.
 
 use std::mem;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(feature = "chrono")]
 use chrono::{DateTime, Utc};
@@ -22,12 +22,13 @@ use crate::inbox::engine::{
 use crate::inbox::form::advisory::events::{self as advisory, Candidates};
 use crate::inbox::named::by_name::ByName;
 use crate::inbox::named::database::RoleColumns;
-use crate::inbox::named::kinds::Kinds;
 #[cfg(any(feature = "chrono", feature = "time"))]
-use crate::inbox::named::kinds::{ClockKind, TimeKind};
+use crate::inbox::named::kinds::TimeKind;
+use crate::inbox::named::kinds::{ClockKind, Kinds};
 use crate::inbox::queue::Queue;
 #[cfg(any(feature = "chrono", feature = "time"))]
-use crate::inbox::time::{QueueTime, SystemClock};
+use crate::inbox::time::QueueTime;
+use crate::inbox::time::SystemClock;
 
 /// Binds now on the host's clock, or `delay` later, in the time `column` holds; `false` where
 /// the table has no such column or reads the database's clock.
@@ -218,6 +219,16 @@ where
             (Param::Held, _) => bind_lease::<DB, D>(arguments, values.held)?,
             _ => false,
         })
+    }
+
+    fn instant(queue: &Queue, now: Now) -> Option<SystemTime> {
+        match queue.kinds {
+            Some(Kinds {
+                clock: ClockKind::System,
+                ..
+            }) => now.instant::<SystemClock>(),
+            _ => None,
+        }
     }
 
     fn lease(queue: &'static Queue, now: Now) -> Result<Leasing<NamedTime>, Error> {

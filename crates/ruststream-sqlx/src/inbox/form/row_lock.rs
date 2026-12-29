@@ -16,7 +16,7 @@ use crate::inbox::delivery::settle::{Step, run_step};
 use crate::inbox::engine::{Claimed, Claiming, Events, Savepoint, Settled, Settling};
 use crate::inbox::form::advisory::session::Closing;
 use crate::inbox::queue::Queue;
-use crate::inbox::subscriber::{Failed, InboxSubscriber, Taken, begin, take_group};
+use crate::inbox::subscriber::{Failed, InboxSubscriber, Sight, Taken, begin, take_group};
 #[cfg(feature = "testing")]
 use crate::inbox::testing::{BatchMoves, QueueAt, off_clock};
 use crate::inbox::transactional::InboxMode;
@@ -52,6 +52,7 @@ pub(crate) async fn claim_locked<DB, Row>(
     cx: &Claiming,
     ids: &mut Row::Ids,
     rows: &mut Vec<Claimed<Row>>,
+    sight: &mut Sight,
 ) -> Result<PoolTx<DB>, Failed>
 where
     DB: QueueDatabase,
@@ -63,6 +64,7 @@ where
         (statement, source)
     };
     let mut tx = begin(pool, queue, closing).await?;
+    sight.look::<DB, Row>(queue, cx.now);
     let claimed = async {
         // The transaction keeps the group until the delivery settles. A claim that finds
         // it kept takes nothing, and the claim loop ends its transaction.

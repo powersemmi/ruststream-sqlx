@@ -135,7 +135,7 @@ impl BuiltIn for Sqlite {
     /// The process keeps the locks, so the database cannot tell a key in work.
     const PROBE: Probe = Probe::Blind;
 
-    fn database_now(&self) -> &'static str {
+    fn clock(&self) -> &'static str {
         DATABASE_NOW
     }
 

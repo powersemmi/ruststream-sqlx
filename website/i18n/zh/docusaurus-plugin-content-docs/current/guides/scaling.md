@@ -73,7 +73,7 @@ import TabItem from '@theme/TabItem';
 
 ## 时钟 {/* #clocks */}
 
-每个实例从它所在主机的时钟读取“现在”，用来领取、推迟和租用行（[时间](../components/time/index.md)）。服务同一张表的各台主机要让时钟保持同步，误差远小于一个租约，NTP 就能做到。做不到时，使用 [`DatabaseClock`](../components/time/database-clock.md) 的表在每条语句中读取数据库的时钟；租约方式始终使用主机的时钟，所以这样的表采用行锁方式或咨询锁方式。
+每个实例从它所在主机的时钟读取“现在”，用来领取、推迟和租用行（[时间](../components/time/index.md)）。服务同一张表的各台主机要让时钟保持同步，误差远小于一个租约，NTP 就能做到。做不到时，使用 [`DatabaseClock`](../components/time/database-clock.md) 的表在每条语句中读取数据库的时钟；租约方式始终使用主机的时钟，所以这样的表采用行锁方式或咨询锁方式。数据库时钟偏快时，新行会晚到两者之差那么久（[唤醒](../architecture/queues/waking.md#a-database-clock-that-is-ahead)）。
 
 ## 测试 {/* #testing */}
 

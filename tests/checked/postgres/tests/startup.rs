@@ -108,6 +108,10 @@ async fn the_broker_prepares_at_startup_the_texts_the_derive_checked() {
     let unchecked: Vec<&String> = prepared
         .iter()
         .filter(|text| !checked.contains(*text))
+        // What no struct determines: the question about the database's clock, which reads no table.
+        .filter(|text| {
+            *text != "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS bigint)"
+        })
         // This query lists what the connection prepared, and is prepared itself.
         .filter(|text| !text.contains("pg_prepared_statements"))
         .collect();

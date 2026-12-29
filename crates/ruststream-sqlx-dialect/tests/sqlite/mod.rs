@@ -246,3 +246,8 @@ fn sqlite_asks_nothing_of_its_server() -> Result<(), StatementError> {
     Sqlite.check_server(&LEASED, "3.50.4")?;
     Ok(())
 }
+
+#[test]
+fn the_clock_of_the_process_is_not_asked() {
+    assert_eq!(Sqlite.database_now(), None);
+}

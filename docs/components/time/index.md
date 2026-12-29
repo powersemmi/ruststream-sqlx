@@ -17,6 +17,9 @@ The clocks of the hosts that serve one table are kept in step, well within a lea
 Where the hosts' clocks cannot be trusted, [`DatabaseClock`](./database-clock.md) makes the statements read the database's clock instead.
 A clock of the service's own takes the same place ([Clock](./clock.md)).
 Both are [`TimeSource`](api:ruststream_sqlx::TimeSource)s: a host clock binds "now" into the statement, and the database's clock lets the statement read its own.
+A database whose clock is ahead of the service's makes a row it stamped come due that much later: a woken subscription waits out the difference and claims again ([Waking](../../architecture/queues/waking.md#a-database-clock-that-is-ahead)).
+A row stamped by another host whose clock is ahead, and a column without fractions of a second, which rounds up by as much as half a second, wait for the poll interval.
+`DatabaseClock` or clocks kept together help the first, a column with fractions the second.
 In process a table on the system clock reads the tokio clock, anchored to the system clock when the broker connected.
 So a test on a paused clock moves the queue's time with `tb.advance(d)`: rows come due and marks move with it.
 
