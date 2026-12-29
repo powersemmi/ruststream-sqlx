@@ -88,7 +88,7 @@ impl Handle<Email> for Mailer {
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
         tracing::info!(email.id, "sending");
-        deliver(&email.to);
+        deliver(&email.to, None);
         ready(Ok(()))
     }
 }
@@ -146,15 +146,15 @@ impl Handle<Mail> for Postman {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(mail.id, subject = ?mail.subject, "mailing");
-        deliver(&mail.recipient);
+        tracing::info!(mail.id, "mailing");
+        deliver(&mail.recipient, mail.subject.as_deref());
         ready(Ok(()))
     }
 }
 // --8<-- [end:rows]
 
-/// A stand-in for the mail client: a service hands the address to its provider here.
-fn deliver(_to: &str) {}
+/// A stand-in for the mail client: a service hands the address and the subject to its provider here.
+fn deliver(_to: &str, _subject: Option<&str>) {}
 
 // --8<-- [start:server]
 /// The broker on the database a deployment configures; it builds its pool when the service

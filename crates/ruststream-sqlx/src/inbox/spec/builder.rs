@@ -550,10 +550,10 @@ impl<Settings> InboxSpec<Settings> {
     ///     }
     /// }
     /// # #[derive(Deserialize)]
-    /// # struct Request { subject: String }
+    /// # struct Request { id: u64, subject: String }
     /// # #[subscriber(InboxQueue::<Ticket>::new("support"))]
     /// # async fn triage(request: &Request) -> HandlerOutcome {
-    /// #     tracing::info!(subject = %request.subject, "triaging");
+    /// #     tracing::info!(request.id, "triaging");
     /// #     HandlerOutcome::ack()
     /// # }
     /// # pub fn app(pool: PgPool) -> RustStream {
