@@ -120,6 +120,14 @@ impl Database<Db> {
         .expect("the table reads")
     }
 
+    /// Makes every email due now, as if its retry delay had passed.
+    pub(crate) async fn make_emails_due(&self) {
+        sqlx::query("UPDATE email_jobs SET retry_after = to_timestamp(0)")
+            .execute(&self.pool)
+            .await
+            .expect("the rows are made due");
+    }
+
     /// Whether the first email in id order waits: its `retry_after` lies ahead of the database's
     /// clock.
     pub(crate) async fn email_waits(&self) -> bool {

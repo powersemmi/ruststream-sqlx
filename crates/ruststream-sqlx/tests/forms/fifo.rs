@@ -36,8 +36,7 @@ use crate::live::rows::PUBLISHED_PRIORITY;
 
 const POLL: Duration = Duration::from_millis(20);
 
-/// How long the head that retries waits before it comes back: long enough for the two rows
-/// published after it to be written and handled while it waits, on a loaded stand too.
+/// How long the head that retries waits before it comes back.
 const DELAY: Duration = Duration::from_secs(1);
 
 /// How long the first row of a group stays in work for a second one to join it: a claim that would
@@ -186,14 +185,17 @@ live::matrix! {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // On the test's paused clock the head comes back only once the clock is moved, however long the
+    // database takes over the rows published after it.
+    #[tokio::test]
     async fn a_delayed_head_moves_behind_rows_due_earlier() {
         let Some(db) = database().await else { return };
         let app = RustStream::new(AppInfo::new("ledger", "0.0.0"))
             .with_broker(broker(&db.pool), |b| {
                 b.include(deferred)
             });
-        let tb = TestApp::start_live(app).await.expect("the app starts");
+        tokio::time::pause();
+        let tb = TestApp::start(app).await.expect("the app starts");
         // Each publish returns once its posting was handled: the first one retried, the next two
         // published while it waits.
         for n in 1..=3 {
@@ -204,7 +206,7 @@ live::matrix! {
                 .await
                 .expect("the posting settles");
         }
-        tb.advance(DELAY + Duration::from_millis(100))
+        tb.advance(DELAY)
             .await
             .expect("the delayed head comes back");
         let order: Vec<u32> = tb
@@ -216,7 +218,7 @@ live::matrix! {
             .collect();
         assert_eq!(order, [1, 2, 3, 1]);
         tb.shutdown().await.expect("the app stops");
-        db.finish().await;
+        live::unpaused(db.finish()).await;
     }
 
     // The clock is paused while the second broker claims, so it runs on the current thread.
