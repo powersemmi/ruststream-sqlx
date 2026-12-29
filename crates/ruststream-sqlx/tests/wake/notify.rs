@@ -504,6 +504,36 @@ async fn a_notified_row_stamped_ahead_of_the_host_does_not_wait_for_the_interval
     db.finish().await;
 }
 
+/// Two rows, the second announced while the first is still not due: the wait counts from the last
+/// wake, so the claim that takes the first does not leave the second to the interval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_notified_while_another_is_waited_for_does_not_wait_for_the_interval() {
+    let Some(db) = database().await else { return };
+    let app = RustStream::new(AppInfo::new("stamped", "0.0.0"))
+        .with_broker(notified(&db.pool), |b| b.include(skewed));
+    let tb = TestApp::start_live_within(app, WOKEN)
+        .await
+        .expect("the app starts");
+    tb.advance(IDLE)
+        .await
+        .expect("the subscription waits its interval");
+    write(&db.pool, "a", 1).await;
+    announce(&db.pool, "a").await;
+    // Less than the second the host is behind, so the first row is still not due.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    tb.broker::<SqlxBroker<Db>>()
+        .subscriber("a")
+        .assert_not_called();
+    write(&db.pool, "a", 2).await;
+    announce(&db.pool, "a").await;
+    tb.advance(SETTLED).await.expect("`a` claims both rows");
+    tb.broker::<SqlxBroker<Db>>()
+        .subscriber("a")
+        .assert_called(2);
+    tb.shutdown().await.expect("the app stops");
+    db.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_that_took_a_due_row_comes_back_for_the_one_stamped_ahead() {
     let Some(db) = database().await else { return };
