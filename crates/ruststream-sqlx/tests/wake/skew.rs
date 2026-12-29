@@ -99,6 +99,11 @@ macro_rules! cases {
                 HandlerOutcome::ack()
             }
 
+            #[subscriber("stamped")]
+            async fn stamped_by_name(_job: &Job) -> HandlerOutcome {
+                HandlerOutcome::ack()
+            }
+
             // The harness's own error, which carries the unsent message back.
             #[allow(clippy::result_large_err)]
             async fn publish(tb: &TestApp<()>, to: &str, n: u32) -> Result<(), PublishError<TestError>> {
@@ -155,11 +160,8 @@ macro_rules! cases {
                 db.finish().await;
             }
 
-            #[tokio::test]
-            async fn a_paused_test_handles_rows_the_database_stamps_without_advancing() {
-                let Some(db) = database().await else { return };
-                let app = RustStream::new(AppInfo::new("paused", "0.0.0"))
-                    .with_broker(broker(&db.pool), |b| b.include(stamped));
+            /// Publishes two rows to `stamped` on a paused clock, each stamped further ahead of it.
+            async fn stamped_ahead_of_a_paused_clock(app: RustStream) {
                 let tb = TestApp::start(app).await.expect("the app starts");
                 tokio::time::pause();
                 let started = tokio::time::Instant::now();
@@ -173,6 +175,23 @@ macro_rules! cases {
                 tb.broker::<SqlxBroker<Db>>().subscriber("stamped").assert_called(2);
                 tokio::time::resume();
                 tb.shutdown().await.expect("the app stops");
+            }
+
+            #[tokio::test]
+            async fn a_paused_test_handles_rows_the_database_stamps_without_advancing() {
+                let Some(db) = database().await else { return };
+                let app = RustStream::new(AppInfo::new("paused", "0.0.0"))
+                    .with_broker(broker(&db.pool), |b| b.include(stamped));
+                stamped_ahead_of_a_paused_clock(app).await;
+                db.finish().await;
+            }
+
+            #[tokio::test]
+            async fn a_subscription_by_name_handles_rows_stamped_ahead_too() {
+                let Some(db) = database().await else { return };
+                let app = RustStream::new(AppInfo::new("named", "0.0.0"))
+                    .with_broker(broker(&db.pool), |b| b.include(stamped_by_name));
+                stamped_ahead_of_a_paused_clock(app).await;
                 db.finish().await;
             }
         }
@@ -221,4 +240,78 @@ async fn the_question_about_the_clock_does_not_read_the_sessions_zone() {
         drop(conn);
         db.finish().await;
     }
+}
+
+/// A test's clock that jumps between the wake and the question about the database's clock: the row
+/// comes due at the time the database stamped it, wherever the test's clock was meanwhile.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn a_clock_moved_while_the_woken_claim_waits_does_not_leave_the_row_to_the_interval() {
+    use live::postgres::{Db, database};
+    use sqlx::postgres::PgPoolOptions;
+    use tokio::task::spawn_blocking;
+
+    /// How far the database is ahead when the row is written.
+    const LEAD: Duration = Duration::from_millis(1200);
+    /// How far the test's clock jumps: less than the lead, so the row is still not due.
+    const JUMP: Duration = Duration::from_millis(800);
+
+    #[subscriber(InboxQueue::<Stamped>::new("stamped"))]
+    async fn handle(_job: &Job) -> HandlerOutcome {
+        HandlerOutcome::ack()
+    }
+
+    /// Lets real time pass while the paused clock stands.
+    async fn real(time: Duration) {
+        spawn_blocking(move || std::thread::sleep(time))
+            .await
+            .expect("the thread slept");
+    }
+
+    let Some(db) = database().await else { return };
+    // The insert keeps the pool's one connection long enough for the test to be next in line.
+    for statement in [
+        "CREATE FUNCTION slowly() RETURNS trigger LANGUAGE plpgsql \
+         AS $$ BEGIN PERFORM pg_sleep(0.3); RETURN NULL; END $$",
+        "CREATE TRIGGER slowly AFTER INSERT ON email_jobs EXECUTE FUNCTION slowly()",
+    ] {
+        sqlx::query(statement)
+            .execute(&db.pool)
+            .await
+            .expect("the insert is slowed");
+    }
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(db.options())
+        .await
+        .expect("a pool of the test's own connects");
+    let broker = SqlxBroker::<Db>::new(pool.clone())
+        .poll_interval(INTERVAL)
+        .route::<Stamped>("stamped");
+    let app =
+        RustStream::new(AppInfo::new("jumped", "0.0.0")).with_broker(broker, |b| b.include(handle));
+    let tb = TestApp::start(app).await.expect("the app starts");
+    tokio::time::pause();
+    std::thread::sleep(LEAD);
+    let job = Job { n: 1 };
+    let published = tb
+        .broker::<SqlxBroker<Db>>()
+        .message(&job)
+        .to("stamped")
+        .publish();
+    let (published, ()) = tokio::join!(tokio::time::timeout(HANDLED, published), async {
+        real(Duration::from_millis(150)).await;
+        let held = pool.acquire().await.expect("the insert's connection");
+        // The wake is received, and its claim waits for the connection.
+        real(Duration::from_millis(200)).await;
+        tokio::time::advance(JUMP).await;
+        drop(held);
+    });
+    published
+        .expect("the row is claimed once it is due, long before the poll")
+        .expect("the row is handled");
+    tokio::time::resume();
+    tb.shutdown().await.expect("the app stops");
+    pool.close().await;
+    db.finish().await;
 }

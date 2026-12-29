@@ -63,6 +63,9 @@ pub(super) struct Skew {
     /// The database's lead as last asked, and when; `None` inside for a database that is not
     /// ahead, or a question that failed.
     asked: Option<(Instant, Option<Duration>)>,
+    /// When the last wake was received, in real time, which a test's clock does not keep.
+    #[cfg(feature = "testing")]
+    heard: Option<std::time::Instant>,
 }
 
 impl Skew {
@@ -81,7 +84,11 @@ impl Skew {
         }
     }
 
-    const fn woken(&mut self, at: Option<SystemTime>) {
+    fn woken(&mut self, at: Option<SystemTime>) {
+        #[cfg(feature = "testing")]
+        {
+            self.heard = Some(std::time::Instant::now());
+        }
         self.woke = at;
         self.seen = None;
         self.slept = Duration::ZERO;
@@ -146,19 +153,21 @@ where
         else {
             return Ok(None);
         };
-        // In process the database's clock runs on while a test's stands, so the lead grows and a
-        // remembered one would be short: every wake asks.
         #[cfg(feature = "testing")]
-        let remembered = self
-            .skew
-            .remembered()
-            .filter(|_| !self.shared.harness.in_process());
-        #[cfg(not(feature = "testing"))]
-        let remembered = self.skew.remembered();
-        let ahead = if let Some((_, ahead)) = remembered {
+        if self.shared.harness.in_process() {
+            return self.owed_in_process(statement).await;
+        }
+        let ahead = if let Some((_, ahead)) = self.skew.remembered() {
             ahead
         } else {
-            let asked = self.ask(statement).await;
+            let asked = clocks::<DB, Row>(
+                self.shared.pool.clone(),
+                self.queue,
+                statement,
+                self.host_now(),
+            )
+            .await
+            .map(|clocks| clocks.and_then(Clocks::lead));
             // A failed question is not repeated at the rate of the wakes.
             let ahead = asked.as_ref().copied().unwrap_or_default();
             self.skew.asked = Some((Instant::now(), ahead));
@@ -167,35 +176,42 @@ where
             }
             asked?
         };
-        let due = ahead
-            .and_then(|ahead| woke.checked_add(ahead))
-            .filter(|&due| self.skew.seen.is_none_or(|seen| seen < due));
+        Ok(self.unseen(ahead.and_then(|ahead| woke.checked_add(ahead))))
+    }
+
+    /// `due`, unless a claim has bound that time already: then the wake is owed nothing more.
+    fn unseen(&mut self, due: Option<SystemTime>) -> Option<SystemTime> {
+        let due = due.filter(|&due| self.skew.seen.is_none_or(|seen| seen < due));
         if due.is_none() {
             self.skew.woke = None;
         }
-        Ok(due)
+        due
     }
 
-    async fn ask(&self, statement: Stmt) -> Result<Option<Duration>, Failed> {
-        #[cfg(feature = "testing")]
-        if self.shared.harness.in_process() {
-            let asked = lead::<DB, Row>(
-                self.shared.pool.clone(),
-                self.queue,
-                statement,
-                self.host_now(),
-            );
-            return off_clock(asked)
-                .await
-                .unwrap_or_else(|| Err((statement.sql, cancelled())));
-        }
-        lead::<DB, Row>(
+    /// The same on the connection of a test. Its clock stands while the database's runs, and jumps
+    /// where the test or the harness moves it, between the wake and the question too, so no lead
+    /// holds from one to the other. The time owed is the database's own at the wake: what it reads
+    /// now, less the real time since. Every wake asks.
+    #[cfg(feature = "testing")]
+    async fn owed_in_process(&mut self, statement: Stmt) -> Result<Option<SystemTime>, Failed> {
+        // Read before the question, so the time owed is never earlier than the wake.
+        let since = self.skew.heard.map(|heard| heard.elapsed());
+        let asked = clocks::<DB, Row>(
             self.shared.pool.clone(),
             self.queue,
             statement,
             self.host_now(),
-        )
-        .await
+        );
+        let asked = off_clock(asked)
+            .await
+            .unwrap_or_else(|| Err((statement.sql, cancelled())));
+        if asked.is_err() {
+            self.skew.woke = None;
+        }
+        let due = asked?
+            .zip(since)
+            .and_then(|(clocks, since)| clocks.database.checked_sub(since));
+        Ok(self.unseen(due))
     }
 
     /// Where "now" comes from for the subscription's claims.
@@ -211,13 +227,32 @@ where
     }
 }
 
-/// How far the database's clock is ahead of the row's, `None` where it is not.
-async fn lead<DB, Row>(
+/// One reading of the row's clock and of the database's.
+#[derive(Debug, Clone, Copy)]
+struct Clocks {
+    /// The row's clock on the host.
+    host: SystemTime,
+    /// The database's, read after it.
+    database: SystemTime,
+}
+
+impl Clocks {
+    /// How far the database's clock is ahead of the row's, `None` where it is not.
+    fn lead(self) -> Option<Duration> {
+        self.database
+            .duration_since(self.host)
+            .ok()
+            .filter(|ahead| !ahead.is_zero())
+    }
+}
+
+/// Reads both clocks, `None` where the row has none on the host.
+async fn clocks<DB, Row>(
     pool: Pool<DB>,
     queue: &'static Queue,
     statement: Stmt,
     now: Now,
-) -> Result<Option<Duration>, Failed>
+) -> Result<Option<Clocks>, Failed>
 where
     DB: QueueDatabase,
     Row: Events<DB>,
@@ -232,8 +267,5 @@ where
         .await
         .map_err(|source| (statement.sql, source))?;
     let database = UNIX_EPOCH + Duration::from_micros(u64::try_from(micros).unwrap_or_default());
-    Ok(database
-        .duration_since(host)
-        .ok()
-        .filter(|ahead| !ahead.is_zero()))
+    Ok(Some(Clocks { host, database }))
 }
