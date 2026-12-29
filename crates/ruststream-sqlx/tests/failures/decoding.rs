@@ -28,6 +28,7 @@ use ruststream_sqlx::{
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, Postgres};
 
+use crate::live;
 use crate::live::postgres::database;
 use crate::live::rows::unreadable;
 
@@ -179,9 +180,10 @@ async fn a_row_that_does_not_decode_reports_the_attempt_its_field_converts() {
         .publish()
         .await
         .expect("the publish settles");
-    tb.advance(Duration::from_millis(800))
-        .await
-        .expect("the retries settle");
+    live::settled_when(&tb, "the queue drains", async || {
+        rows(&db.pool, "unreadable_jobs").await == 0
+    })
+    .await;
     // The attempt is read as the field reads it, through `try_from`, so the cap spends the row.
     tb.broker::<SqlxBroker<Postgres>>()
         .subscriber("converted")
@@ -322,9 +324,10 @@ async fn one_row_that_does_not_decode_leaves_its_batch_alone() {
         b.include(settle_batch.batch(nonzero!(3)).on_failure(decode_drops()))
     });
     let tb = TestApp::start_live(app).await.expect("the app starts");
-    tb.advance(Duration::from_millis(300))
-        .await
-        .expect("the batch settles");
+    live::settled_when(&tb, "the queue drains", async || {
+        rows(&db.pool, "partial_jobs").await == 0
+    })
+    .await;
     let batches = tb
         .broker::<SqlxBroker<Postgres>>()
         .subscriber("partial")
@@ -387,9 +390,10 @@ async fn a_row_fetched_by_its_id_that_does_not_decode_is_settled_by_the_decode_p
         b.include(fetched_by_id.on_failure(decode_drops()))
     });
     let tb = TestApp::start_live(app).await.expect("the app starts");
-    tb.advance(Duration::from_millis(300))
-        .await
-        .expect("the row settles");
+    live::settled_when(&tb, "the queue drains", async || {
+        rows(&db.pool, "partial_jobs").await == 0
+    })
+    .await;
     tb.broker::<SqlxBroker<Postgres>>()
         .subscriber("claimed")
         .assert_called_once()
@@ -439,9 +443,10 @@ async fn a_flattened_row_that_does_not_decode_is_found_by_its_id_column() {
     let app = RustStream::new(AppInfo::new("decoding", "0.0.0"))
         .with_broker(broker, |b| b.include(flattened.on_failure(decode_drops())));
     let tb = TestApp::start_live(app).await.expect("the app starts");
-    tb.advance(Duration::from_millis(300))
-        .await
-        .expect("the row settles");
+    live::settled_when(&tb, "the queue drains", async || {
+        rows(&db.pool, "flat_jobs").await == 0
+    })
+    .await;
     tb.broker::<SqlxBroker<Postgres>>()
         .subscriber("flat")
         .assert_called_once()
@@ -499,9 +504,10 @@ async fn a_claimed_id_without_a_row_never_reaches_an_input_that_takes_no_bytes()
     let app = RustStream::new(AppInfo::new("decoding", "0.0.0"))
         .with_broker(broker, |b| b.include(took_bytes));
     let tb = TestApp::start_live(app).await.expect("the app starts");
-    tb.advance(Duration::from_millis(300))
-        .await
-        .expect("the row settles");
+    live::settled_when(&tb, "the queue drains", async || {
+        rows(&db.pool, "plain_jobs").await == 0
+    })
+    .await;
     tb.broker::<SqlxBroker<Postgres>>()
         .subscriber("vanished")
         .assert_called_once()
@@ -568,9 +574,10 @@ async fn a_by_name_delivery_without_its_row_never_reaches_an_input_that_takes_no
         b.include(took_bytes_by_name).include(took_text_by_name)
     });
     let tb = TestApp::start_live(app).await.expect("the app starts");
-    tb.advance(Duration::from_millis(300))
-        .await
-        .expect("the rows settle");
+    live::settled_when(&tb, "both rows leave their tables", async || {
+        rows(&db.pool, "plain_jobs").await + rows(&db.pool, "mistyped_jobs").await == 0
+    })
+    .await;
     for name in ["vanished", "mistyped"] {
         tb.broker::<SqlxBroker<Postgres>>()
             .subscriber(name)

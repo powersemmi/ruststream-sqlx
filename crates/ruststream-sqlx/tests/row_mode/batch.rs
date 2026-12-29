@@ -15,7 +15,7 @@ use ruststream_sqlx::prelude::*;
 use sqlx::Pool;
 use sqlx::types::Json;
 
-use super::{POLL, SETTLED};
+use super::POLL;
 use crate::live::{self, NextBatch, handed_over};
 
 /// How long a dropped batch may take to return its rows: far less than a lease, so a row that
@@ -95,7 +95,7 @@ live::matrix! {
                 b.include(send.batch(nonzero!(4)))
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("the batches settle");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         let lent = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("mail")
@@ -126,7 +126,7 @@ live::matrix! {
                 b.include(send.batch(nonzero!(4)))
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("the rows settle");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("mail")
             .assert_not_called();

@@ -16,7 +16,7 @@ use ruststream::{
 use ruststream_sqlx::prelude::*;
 use sqlx::{AssertSqlSafe, Pool};
 
-use super::{POLL, SETTLED};
+use super::POLL;
 use crate::live::{self, NextBatch, handed_over};
 
 live::matrix! {
@@ -98,7 +98,7 @@ live::matrix! {
                 b.include(take)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("the job settles");
+        live::settled_when(&tb, "the job leaves the queue", async || db.count("headed_jobs").await == 0).await;
         // The handler would acknowledge or retry: a drop is the policy's.
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("orders")

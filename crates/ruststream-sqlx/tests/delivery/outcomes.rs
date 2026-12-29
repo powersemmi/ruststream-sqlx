@@ -9,7 +9,7 @@
     feature = "testing"
 ))]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ruststream::prelude::*;
 use ruststream::testing::{Outcome, TestApp};
@@ -24,6 +24,9 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// How long a delayed retry waits on a paused clock.
 const MINUTE: Duration = Duration::from_mins(1);
+
+/// The delay of the retry a live test waits out.
+const DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Outgoing)]
 struct Email {
@@ -149,9 +152,7 @@ live::matrix! {
             .publish()
             .await
             .expect("the publish settles");
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the retry settles");
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("emails")
@@ -174,7 +175,7 @@ live::matrix! {
     #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     async fn later(_email: &Email, Ctx(attempt): Ctx<Attempt>) -> HandlerOutcome {
         if attempt < Some(2) {
-            HandlerOutcome::retry_after(Duration::from_millis(300))
+            HandlerOutcome::retry_after(DELAY)
         } else {
             HandlerOutcome::ack()
         }
@@ -188,22 +189,18 @@ live::matrix! {
                 b.include(later)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
+        let published = Instant::now();
         tb.broker::<SqlxBroker<Db>>()
             .message(&email())
             .to("emails")
             .publish()
             .await
             .expect("the publish settles");
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
         assert!(
-            db.email_waits().await,
-            "the row waits for its time in the table"
+            published.elapsed() >= DELAY,
+            "the row comes back when its time has come"
         );
-        tb.broker::<SqlxBroker<Db>>()
-            .subscriber("emails")
-            .assert_called_once();
-        tb.advance(Duration::from_millis(600))
-            .await
-            .expect("the redelivery settles");
         let outcomes = tb
             .broker::<SqlxBroker<Db>>()
             .subscriber("emails")
@@ -283,9 +280,7 @@ live::matrix! {
             .await
             .expect("the publish settles");
         // The table cannot hold the delay, so the runtime requeues at once instead of in a minute.
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the requeue settles");
+        live::called!(tb, SqlxBroker<Db>, "plain", 2);
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("plain")
             .assert_called(2)

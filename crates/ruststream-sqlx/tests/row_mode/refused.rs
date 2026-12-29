@@ -8,7 +8,7 @@ use ruststream_sqlx::prelude::*;
 use serde::Deserialize;
 use sqlx::Pool;
 
-use super::{POLL, SETTLED};
+use super::POLL;
 use crate::live;
 
 /// What a handler that decodes a payload reads from a message.
@@ -37,7 +37,7 @@ live::matrix! {
                 b.include(unread)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("the row settles");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("mail")
             .assert_called_once()
@@ -64,7 +64,7 @@ live::matrix! {
                 b.include(fetched)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("the row settles");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("mail")
             .assert_called_once()
@@ -98,7 +98,7 @@ live::matrix! {
                 b.include(decoded)
             });
         let tb = TestApp::start_live(app).await.expect("the app starts");
-        tb.advance(SETTLED).await.expect("both rows settle");
+        live::settled_when(&tb, "the mail queue drains", async || db.count("mail_jobs").await == 0).await;
         assert_eq!(
             tb.broker::<SqlxBroker<Db>>().subscriber("mail").outcomes(),
             [Outcome::DecodeFailed, Outcome::DecodeFailed],

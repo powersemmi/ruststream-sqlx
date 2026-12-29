@@ -221,9 +221,7 @@ mod on_servers {
                 .publish()
                 .await
                 .expect("the publish settles");
-            tb.advance(Duration::from_millis(500))
-                .await
-                .expect("the retry settles");
+            crate::live::called!(tb, SqlxBroker<Any>, "emails", 2);
             let outcomes = tb
                 .broker::<SqlxBroker<Any>>()
                 .subscriber("emails")
@@ -462,9 +460,7 @@ mod advisory {
                 .publish()
                 .await
                 .expect("the publish settles");
-            tb.advance(Duration::from_millis(500))
-                .await
-                .expect("the retry settles");
+            crate::live::called!(tb, SqlxBroker<Any>, "emails", 2);
             let outcomes = tb
                 .broker::<SqlxBroker<Any>>()
                 .subscriber("emails")
