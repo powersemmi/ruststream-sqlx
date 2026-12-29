@@ -19,6 +19,9 @@ use crate::live;
 /// How long a handler's delayed retry waits before its row comes back.
 const LATER: Duration = Duration::from_millis(300);
 
+/// A retry no test waits out: the row stays as the retry left it until the test makes it due.
+const HELD: Duration = Duration::from_secs(3600);
+
 /// A task a handler schedules in its delivery's transaction.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Outgoing)]
 struct Followup {
@@ -113,7 +116,7 @@ live::matrix! {
             .await
             .expect("the audit row writes");
         if attempt == 1 {
-            HandlerOutcome::retry_after(LATER)
+            HandlerOutcome::retry_after(HELD)
         } else {
             HandlerOutcome::ack()
         }
@@ -135,9 +138,8 @@ live::matrix! {
         assert!(!rows[0].3, "the job is not finished");
         assert!(db.email_waits().await, "the retry wrote the time the job waits for");
         assert!(notes(&db).await.is_empty(), "the retry discarded the handler's write");
-        tb.advance(LATER + Duration::from_millis(100))
-            .await
-            .expect("the redelivery settles");
+        db.make_emails_due().await;
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
         assert_eq!(notes(&db).await, ["2"], "the acknowledgement kept the second write alone");
         tb.shutdown().await.expect("the app stops");
         db.finish().await;
@@ -193,9 +195,7 @@ live::matrix! {
             "the retry discarded the first attempt's task, the acknowledgement kept the second's"
         );
         // A row the handler wrote is the harness's to wait for only once a claim takes it.
-        tb.advance(Duration::from_millis(500))
-            .await
-            .expect("the follow-up settles");
+        live::called!(tb, SqlxBroker<Db>, "followups", 1);
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("followups")
             .assert_called_once()
@@ -225,7 +225,7 @@ live::matrix! {
             .await
             .expect("the transaction's audit row writes");
         if attempt == 1 {
-            HandlerOutcome::retry_after(LATER)
+            HandlerOutcome::retry_after(HELD)
         } else {
             HandlerOutcome::ack()
         }
@@ -241,9 +241,8 @@ live::matrix! {
         let tb = TestApp::start_live(app).await.expect("the app starts");
         published(&tb, "emails").await;
         assert_eq!(notes(&db).await, ["pool 1"], "the retry kept the pool's write alone");
-        tb.advance(LATER + Duration::from_millis(100))
-            .await
-            .expect("the redelivery settles");
+        db.make_emails_due().await;
+        live::called!(tb, SqlxBroker<Db>, "emails", 2);
         assert_eq!(
             notes(&db).await,
             ["pool 1", "pool 2", "tx 2"],
@@ -361,9 +360,7 @@ live::matrix! {
         let tb = TestApp::start_live(app).await.expect("the app starts");
         published(&tb, "fragile").await;
         // The failed acknowledgement returns the row at once, and its next delivery settles.
-        tb.advance(Duration::from_millis(300))
-            .await
-            .expect("the redelivery settles");
+        live::settled_when(&tb, "the returned job is finished", async || db.count("fragile_jobs").await == 0).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("fragile")
             .assert_called(2);
@@ -455,8 +452,7 @@ live::matrix! {
         // at once where the transaction or its session held it, and once its lease runs out where
         // a lease does.
         drop(kept.0.lock().unwrap_or_else(PoisonError::into_inner).0.take());
-        let returns = if LEASED { LEASE * 3 } else { Duration::from_millis(300) };
-        tb.advance(returns).await.expect("the redelivery settles");
+        live::settled_when(&tb, "the returned job is finished", async || db.count("plain_jobs").await == 0).await;
         tb.broker::<SqlxBroker<Db>>()
             .subscriber("plain")
             .assert_called(2);
