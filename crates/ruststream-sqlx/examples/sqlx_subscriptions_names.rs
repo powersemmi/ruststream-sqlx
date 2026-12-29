@@ -32,13 +32,14 @@ struct Job {
 #[subscriber("signups", reply)]
 async fn greet(signup: &Signup) -> Welcome {
     Welcome {
+        id: signup.id,
         email: signup.email.clone(),
     }
 }
 
 #[subscriber("welcome")]
 async fn send_welcome(welcome: &Welcome) -> HandlerOutcome {
-    tracing::info!(to = %welcome.email, "sending the welcome email");
+    tracing::info!(welcome.id, "sending the welcome email");
     HandlerOutcome::ack()
 }
 
@@ -90,12 +91,14 @@ impl Publish<Sqlite> for Job {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "welcome")]
 struct Welcome {
+    id: u64,
     email: String,
 }
 
@@ -133,6 +136,7 @@ mod tests {
         let (url, _pool, _keeper) = database("sqlx_subscriptions_names").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()
@@ -148,6 +152,7 @@ mod tests {
             .subscriber("welcome")
             .assert_called_once()
             .with(&Welcome {
+                id: 1,
                 email: "ada@example.com".to_owned(),
             })
             .settled(HandlerOutcome::ack());

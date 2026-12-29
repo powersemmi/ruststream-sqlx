@@ -104,7 +104,7 @@ The dead-letter group is an ordinary queue of the table, and `review` reads it l
 </TabItem>
 </Tabs>
 
-`review` logs the email for a person to look at and acknowledges it.
+`review` logs the email's id for a person to look at and acknowledges it.
 A service that keeps its dead letters for an operator mounts no subscription on the group; the rows wait in the table.
 Sending them again is one statement of the service's own, which moves them back and resets their count:
 

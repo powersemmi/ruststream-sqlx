@@ -11,8 +11,11 @@
     feature = "testing"
 ))]
 
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::pin::{Pin, pin};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
@@ -26,6 +29,7 @@ use ruststream_sqlx::keys::Attempt;
 use ruststream_sqlx::{InboxQueue, InboxRow, Insert, SqlxBroker};
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, Pool, Row};
+use tokio::sync::Notify;
 
 use crate::live;
 use crate::live::rows::PUBLISHED_PRIORITY;
@@ -35,6 +39,50 @@ const POLL: Duration = Duration::from_millis(20);
 /// How long the head that retries waits before it comes back: long enough for the two rows
 /// published after it to be written and handled while it waits, on a loaded stand too.
 const DELAY: Duration = Duration::from_secs(1);
+
+/// How long the first row of a group stays in work for a second one to join it: a claim that would
+/// take one comes within a poll interval.
+const HOLD: Duration = Duration::from_secs(3);
+
+/// The rows of the group in work, as the handlers count them in the app's state.
+#[derive(Clone, Default)]
+struct InWork(Arc<Rows>);
+
+#[derive(Default)]
+struct Rows {
+    now: AtomicUsize,
+    most: AtomicUsize,
+    held: AtomicBool,
+    joined: Notify,
+}
+
+impl FromRef<Self> for InWork {
+    fn from_ref(state: &Self) -> Self {
+        state.clone()
+    }
+}
+
+impl InWork {
+    /// Works on a row. The first row stays in work until a second one joins it, for [`HOLD`] at
+    /// most, so a claim of a second row has every free worker to show itself to.
+    async fn work(&self) {
+        let now = self.0.now.fetch_add(1, Ordering::AcqRel) + 1;
+        self.0.most.fetch_max(now, Ordering::AcqRel);
+        if now > 1 {
+            self.0.joined.notify_one();
+        }
+        if !self.0.held.swap(true, Ordering::AcqRel) {
+            // Running out is the outcome a group kept in order has.
+            let _ = tokio::time::timeout(HOLD, self.0.joined.notified()).await;
+        }
+        self.0.now.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// The most rows of the group that were in work at one moment.
+    fn most(&self) -> usize {
+        self.0.most.load(Ordering::Acquire)
+    }
+}
 
 /// The group the suite's rows belong to.
 const ACCOUNT: &str = "acct-a";
@@ -83,12 +131,9 @@ live::matrix! {
             .route::<Entry>(ACCOUNT)
     }
 
-    // Earlier postings take longer, so a row of the group in work beside an earlier one would
-    // finish first and break the order the harness records.
     #[subscriber(InboxQueue::<Entry>::new(ACCOUNT))]
-    async fn post(posting: &Posting) -> HandlerOutcome {
-        let work = 9_u32.saturating_sub(posting.n) * 10;
-        tokio::time::sleep(Duration::from_millis(u64::from(work))).await;
+    async fn post(_posting: &Posting, State(in_work): State<InWork>) -> HandlerOutcome {
+        in_work.work().await;
         HandlerOutcome::ack()
     }
 
@@ -98,7 +143,10 @@ live::matrix! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_group_keeps_its_order_under_workers() {
         let Some(db) = database().await else { return };
+        let in_work = InWork::default();
+        let state = in_work.clone();
         let app = RustStream::new(AppInfo::new("ledger", "0.0.0"))
+            .on_startup(async move |()| Ok::<_, Infallible>(state))
             .with_broker(broker(&db.pool), |b| {
                 b.include(post.workers(nonzero!(4)))
             });
@@ -119,6 +167,11 @@ live::matrix! {
             .into_iter()
             .map(|posting| posting.n)
             .collect();
+        assert_eq!(
+            in_work.most(),
+            1,
+            "a second row of the group went into work beside the first"
+        );
         assert_eq!(order, (1..=8).collect::<Vec<_>>());
         tb.shutdown().await.expect("the app stops");
         db.finish().await;

@@ -94,7 +94,7 @@ impl Handle<Email> for Mailer {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %email.to, "sending");
+        tracing::info!(email.id, "sending");
         ready(Ok(()))
     }
 }
@@ -137,6 +137,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS email_jobs (
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "emails")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -167,6 +168,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_databases_any").await?;
         let tb = TestApp::start(service(&url)).await?;
         let email = Email {
+            id: 1,
             to: "ops@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Any>>()

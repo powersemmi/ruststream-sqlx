@@ -103,12 +103,13 @@ pub(crate) use open::{Registration, open};
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -200,6 +201,7 @@ impl<Row> InboxQueue<Row> {
     ///
     /// #[derive(Deserialize)]
     /// struct Email {
+    ///     id: u64,
     ///     to: String,
     /// }
     ///
@@ -207,7 +209,7 @@ impl<Row> InboxQueue<Row> {
     /// // its rows here.
     /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
     /// async fn send(email: &Email) -> HandlerOutcome {
-    ///     tracing::info!(to = %email.to, "sending");
+    ///     tracing::info!(email.id, "sending");
     ///     HandlerOutcome::ack()
     /// }
     ///
@@ -258,13 +260,14 @@ impl<Row> InboxQueue<Row> {
     ///
     /// #[derive(Deserialize)]
     /// struct Page {
+    ///     id: u64,
     ///     on_call: String,
     /// }
     ///
     /// // An urgent queue looks again every 50 ms when it runs dry; the broker's other queues keep theirs.
     /// #[subscriber(InboxQueue::<Alert>::new("alerts").poll_interval(Duration::from_millis(50)))]
     /// async fn notify(page: &Page) -> HandlerOutcome {
-    ///     tracing::warn!(on_call = %page.on_call, "paging");
+    ///     tracing::warn!(page.id, "paging");
     ///     HandlerOutcome::ack()
     /// }
     ///

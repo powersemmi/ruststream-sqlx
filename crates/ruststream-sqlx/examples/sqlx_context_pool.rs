@@ -38,11 +38,19 @@ async fn send(
 ) -> HandlerOutcome {
     let sent = deliver(sms, attempt).await;
     // The line commits on its own: a retry leaves it in place.
-    let _ = sqlx::query("INSERT INTO delivery_log (phone, sent) VALUES (?, ?)")
+    if let Err(error) = sqlx::query("INSERT INTO delivery_log (phone, sent) VALUES (?, ?)")
         .bind(&sms.phone)
         .bind(sent)
         .execute(&pool)
-        .await;
+        .await
+    {
+        tracing::warn!(
+            subscription = "sms",
+            ?attempt,
+            %error,
+            "the delivery log did not take the line"
+        );
+    }
     if sent {
         HandlerOutcome::ack()
     } else {
@@ -69,7 +77,7 @@ fn service(url: &str) -> RustStream {
 /// A stand-in for the SMS gateway: it is busy on the first attempt of every message.
 async fn deliver(sms: &Sms, attempt: Option<u64>) -> bool {
     tokio::task::yield_now().await;
-    tracing::info!(phone = %sms.phone, ?attempt, "sending a text message");
+    tracing::info!(sms.id, ?attempt, "sending a text message");
     attempt != Some(1)
 }
 
@@ -102,6 +110,7 @@ impl Publish<Sqlite> for SendSms {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "sms")]
 struct Sms {
+    id: u64,
     phone: String,
 }
 
@@ -138,6 +147,7 @@ mod tests {
         let (url, pool, _keeper) = database("sqlx_context_pool").await?;
         let tb = TestApp::start(service(&url)).await?;
         let sms = Sms {
+            id: 1,
             phone: "+15550100".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

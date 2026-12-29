@@ -46,7 +46,7 @@ struct Remind {
 
 #[subscriber(InboxQueue::<Remind>::new("reminders"))]
 async fn remind(note: &Note) -> HandlerOutcome {
-    tracing::info!(text = %note.text, "reminding");
+    tracing::info!(note.id, "reminding");
     // `processed_at` takes `WholeSeconds::now()`.
     HandlerOutcome::ack()
 }
@@ -95,6 +95,7 @@ impl Publish<Sqlite> for Remind {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "reminders")]
 struct Note {
+    id: u64,
     text: String,
 }
 
@@ -134,6 +135,7 @@ mod tests {
         let (url, pool, _keeper) = database("sqlx_time_clock").await?;
         let tb = TestApp::start_live(service(&url)).await?;
         let note = Note {
+            id: 1,
             text: "Renew the certificate".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

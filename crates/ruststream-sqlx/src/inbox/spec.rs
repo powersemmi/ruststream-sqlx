@@ -700,10 +700,10 @@ setting!(
     /// #     fn payload(&self) -> &[u8] { &self.payload }
     /// # }
     /// # #[derive(Deserialize)]
-    /// # struct Daily { user: String }
+    /// # struct Daily { id: u64, user: String }
     /// # #[subscriber(InboxQueue::<Digest>::new("digests"))]
     /// # async fn digest(daily: &Daily) -> HandlerOutcome {
-    /// #     tracing::info!(user = %daily.user, "sending a digest");
+    /// #     tracing::info!(daily.id, "sending a digest");
     /// #     HandlerOutcome::retry_after(Duration::from_secs(86_400))
     /// # }
     /// # pub fn app(pool: MySqlPool) -> RustStream {
@@ -841,10 +841,10 @@ pub mod own {
         /// #     fn payload(&self) -> &[u8] { &self.payload }
         /// # }
         /// # #[derive(Deserialize)]
-        /// # struct Call { phone: String }
+        /// # struct Call { id: u64, phone: String }
         /// # #[subscriber(InboxQueue::<Callout>::new("callouts"))]
         /// # async fn dial(call: &Call) -> HandlerOutcome {
-        /// #     tracing::info!(phone = %call.phone, "dialing");
+        /// #     tracing::info!(call.id, "dialing");
         /// #     HandlerOutcome::ack()
         /// # }
         /// # pub fn app(pool: PgPool) -> RustStream {
@@ -911,10 +911,10 @@ pub mod own {
         /// #     fn payload(&self) -> &[u8] { &self.payload }
         /// # }
         /// # #[derive(Deserialize)]
-        /// # struct Document { title: String }
+        /// # struct Document { id: u64, title: String }
         /// # #[subscriber(InboxQueue::<RenderJob>::new("renders"))]
         /// # async fn render(document: &Document) -> HandlerOutcome {
-        /// #     tracing::info!(title = %document.title, "rendering");
+        /// #     tracing::info!(document.id, "rendering");
         /// #     HandlerOutcome::ack()
         /// # }
         /// # pub fn app(pool: PgPool) -> RustStream {
@@ -1438,10 +1438,10 @@ pub mod own {
         /// #     fn payload(&self) -> &[u8] { &self.payload }
         /// # }
         /// # #[derive(Deserialize)]
-        /// # struct Request { guest: String }
+        /// # struct Request { id: u64, guest: String }
         /// # #[subscriber(InboxQueue::<Booking>::new("bookings"))]
         /// # async fn book(request: &Request) -> HandlerOutcome {
-        /// #     tracing::info!(guest = %request.guest, "booking");
+        /// #     tracing::info!(request.id, "booking");
         /// #     HandlerOutcome::ack()
         /// # }
         /// # pub fn app(pool: PgPool) -> RustStream {

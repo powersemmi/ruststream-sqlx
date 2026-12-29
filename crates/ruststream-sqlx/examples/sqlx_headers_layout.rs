@@ -44,7 +44,7 @@ async fn pack(job: &OrderJob, Headers(tenant): Headers<Tenant>) -> HandlerOutcom
     tracing::info!(
         tenant = %tenant.tenant,
         order = job.headers.order_id,
-        note = ?job.note,
+        noted = job.note.is_some(),
         "packing"
     );
     HandlerOutcome::ack()

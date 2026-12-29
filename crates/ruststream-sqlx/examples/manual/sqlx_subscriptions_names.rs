@@ -59,6 +59,7 @@ impl Handle<Signup, Welcome> for Greet {
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<Welcome, HandlerOutcome>> {
         ready(Ok(Welcome {
+            id: signup.id,
             email: signup.email.clone(),
         }))
     }
@@ -73,7 +74,7 @@ impl Handle<Welcome> for SendWelcome {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %welcome.email, "sending the welcome email");
+        tracing::info!(welcome.id, "sending the welcome email");
         ready(Ok(()))
     }
 }
@@ -130,6 +131,7 @@ impl Publish<Sqlite> for Job {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
@@ -137,6 +139,7 @@ struct Signup {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "welcome")]
 struct Welcome {
+    id: u64,
     email: String,
 }
 
@@ -174,6 +177,7 @@ mod tests {
         let (url, _pool, _keeper) = database("manual_sqlx_subscriptions_names").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()
@@ -189,6 +193,7 @@ mod tests {
             .subscriber("welcome")
             .assert_called_once()
             .with(&Welcome {
+                id: 1,
                 email: "ada@example.com".to_owned(),
             })
             .settled(HandlerOutcome::ack());

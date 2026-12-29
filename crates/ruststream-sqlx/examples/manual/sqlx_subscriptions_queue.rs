@@ -59,7 +59,7 @@ impl Handle<Notice> for SendEmail {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %notice.to, "sending an email");
+        tracing::info!(notice.id, "sending an email");
         ready(Ok(()))
     }
 }
@@ -74,7 +74,7 @@ impl Handle<Notice> for SendSms {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %notice.to, "sending a text message");
+        tracing::info!(notice.id, "sending a text message");
         ready(Ok(()))
     }
 }
@@ -131,6 +131,7 @@ impl Publish<Sqlite> for Notify {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Notice {
+    id: u64,
     to: String,
     text: String,
 }
@@ -168,6 +169,7 @@ mod tests {
         let (url, _pool, _keeper) = database("manual_sqlx_subscriptions_queue").await?;
         let tb = TestApp::start(service(&url)).await?;
         let notice = Notice {
+            id: 1,
             to: "+15550100".to_owned(),
             text: "Your order shipped".to_owned(),
         };

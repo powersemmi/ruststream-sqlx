@@ -126,6 +126,7 @@ pub mod __private {
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
@@ -133,7 +134,7 @@ pub mod __private {
 /// // another worker holds.
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -452,7 +453,13 @@ pub mod __private {
 /// #[subscriber(InboxQueue::<OrderJob>::new("orders"))]
 /// async fn ship(job: &OrderJob, ctx: &mut Context<'_>) -> HandlerOutcome {
 ///     let tenant = ctx.headers().get_str("tenant").unwrap_or_default();
-///     tracing::info!(tenant, attempt = job.headers.attempt, note = ?job.note, "shipping");
+///     tracing::info!(
+///         tenant,
+///         job = job.headers.job_id,
+///         attempt = job.headers.attempt,
+///         noted = job.note.is_some(),
+///         "shipping"
+///     );
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -515,12 +522,13 @@ pub mod __private {
 ///
 /// #[derive(Deserialize)]
 /// pub struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -578,12 +586,13 @@ pub mod __private {
 ///
 /// #[derive(Deserialize)]
 /// struct Email {
+///     id: u64,
 ///     to: String,
 /// }
 ///
 /// #[subscriber(InboxQueue::<SendEmail>::new("emails"))]
 /// async fn send(email: &Email) -> HandlerOutcome {
-///     tracing::info!(to = %email.to, "sending");
+///     tracing::info!(email.id, "sending");
 ///     HandlerOutcome::ack()
 /// }
 ///
@@ -685,7 +694,12 @@ pub use ruststream_sqlx_macros::Inbox;
 ///
 /// #[subscriber(InboxQueue::<OrderJob>::new("orders"))]
 /// async fn ship(job: &OrderJob) -> HandlerOutcome {
-///     tracing::info!(tenant = %job.headers.tenant, note = ?job.note, "shipping");
+///     tracing::info!(
+///         tenant = %job.headers.tenant,
+///         job = job.headers.job_id,
+///         noted = job.note.is_some(),
+///         "shipping"
+///     );
 ///     HandlerOutcome::ack()
 /// }
 ///

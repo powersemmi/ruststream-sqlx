@@ -102,7 +102,7 @@ impl Handle<Mail, (), (), InboxContext> for Sender {
             Err(Refusal::Unavailable) => Err(HandlerOutcome::retry()),
             // The mailbox does not exist: every attempt gets the same answer.
             Err(Refusal::Rejected) => {
-                tracing::warn!(to = %mail.to, "address rejected, dropped");
+                tracing::warn!(mail.id, "address rejected, dropped");
                 Err(HandlerOutcome::drop())
             }
         }
@@ -121,7 +121,7 @@ impl Handle<Mail, (), (), InboxContext> for Review {
         ctx: &mut Context<'_, InboxContext>,
     ) -> Result<(), HandlerOutcome> {
         let Ctx(attempt) = Ctx::<keys::Attempt>::from_context(ctx).await?;
-        tracing::error!(to = %mail.to, ?attempt, "email not sent, needs a person");
+        tracing::error!(mail.id, ?attempt, "email not sent, needs a person");
         Ok(())
     }
 }
@@ -178,6 +178,7 @@ impl Publish<Sqlite> for SendMail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Mail {
+    id: u64,
     to: String,
 }
 
@@ -208,7 +209,7 @@ async fn deliver(mail: &Mail, attempt: u64) -> Result<(), Refusal> {
         Some("down.example") => Err(Refusal::Unavailable),
         Some("nobody.example") => Err(Refusal::Rejected),
         _ => {
-            tracing::info!(to = %mail.to, attempt, "sent");
+            tracing::info!(mail.id, attempt, "sent");
             Ok(())
         }
     }
@@ -248,7 +249,10 @@ mod tests {
     const POLL: Duration = Duration::from_secs(2);
 
     fn mail(to: &str) -> Mail {
-        Mail { to: to.to_owned() }
+        Mail {
+            id: 1,
+            to: to.to_owned(),
+        }
     }
 
     // The retries come back at once, and the dead-letter group's subscription finds the moved row

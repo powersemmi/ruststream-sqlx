@@ -32,14 +32,14 @@ struct Notify {
 /// Reads the rows of the `email` group.
 #[subscriber(InboxQueue::<Notify>::new("email"))]
 async fn send_email(notice: &Notice) -> HandlerOutcome {
-    tracing::info!(to = %notice.to, "sending an email");
+    tracing::info!(notice.id, "sending an email");
     HandlerOutcome::ack()
 }
 
 /// Reads the rows of the `sms` group of the same table.
 #[subscriber(InboxQueue::<Notify>::new("sms"))]
 async fn send_sms(notice: &Notice) -> HandlerOutcome {
-    tracing::info!(to = %notice.to, "sending a text message");
+    tracing::info!(notice.id, "sending a text message");
     HandlerOutcome::ack()
 }
 
@@ -89,6 +89,7 @@ impl Publish<Sqlite> for Notify {
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Notice {
+    id: u64,
     to: String,
     text: String,
 }
@@ -126,6 +127,7 @@ mod tests {
         let (url, _pool, _keeper) = database("sqlx_subscriptions_queue").await?;
         let tb = TestApp::start(service(&url)).await?;
         let notice = Notice {
+            id: 1,
             to: "+15550100".to_owned(),
             text: "Your order shipped".to_owned(),
         };

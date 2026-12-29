@@ -26,7 +26,7 @@ pub struct SendEmail {
 // `jobs` holds payloads, not `SendEmail` rows.
 #[subscriber(InboxQueue::<Job>::new("emails"))]
 async fn send(email: &SendEmail) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "sending");
+    tracing::info!(email.job_id, "sending");
     HandlerOutcome::ack()
 }
 

@@ -39,11 +39,19 @@ async fn open_account(
 ) -> HandlerOutcome {
     // Through the pool: the line stays whatever the outcome. It comes first, because on SQLite
     // the delivery's transaction holds the database's write lock from its first write.
-    let _ = sqlx::query("INSERT INTO signup_log (email, attempt) VALUES (?, ?)")
+    if let Err(error) = sqlx::query("INSERT INTO signup_log (email, attempt) VALUES (?, ?)")
         .bind(&signup.email)
         .bind(attempt.and_then(|attempt| i64::try_from(attempt).ok()))
         .execute(&pool)
-        .await;
+        .await
+    {
+        tracing::warn!(
+            subscription = "signups",
+            ?attempt,
+            %error,
+            "the signup log did not take the line"
+        );
+    }
     // Through the transaction: the account commits with the acknowledgement, or not at all.
     let opened = sqlx::query("INSERT INTO accounts (email) VALUES (?)")
         .bind(&signup.email)
@@ -76,7 +84,7 @@ fn service(url: &str) -> RustStream {
 /// A stand-in for the CRM: it answers the first call for a signup with a timeout.
 async fn register(signup: &Signup, attempt: Option<u64>) -> bool {
     tokio::task::yield_now().await;
-    tracing::info!(email = %signup.email, ?attempt, "registering the account");
+    tracing::info!(signup.id, ?attempt, "registering the account");
     attempt != Some(1)
 }
 
@@ -110,6 +118,7 @@ impl Publish<Sqlite> for OpenAccount {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
@@ -147,6 +156,7 @@ mod tests {
         let (url, pool, _keeper) = database("sqlx_context").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

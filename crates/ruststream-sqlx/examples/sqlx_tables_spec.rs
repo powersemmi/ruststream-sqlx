@@ -77,13 +77,13 @@ impl PayloadRow for Reminder {
 
 #[subscriber(InboxQueue::<Welcome>::new("welcomes"))]
 async fn welcome(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "welcoming");
+    tracing::info!(email.id, "welcoming");
     HandlerOutcome::ack()
 }
 
 #[subscriber(InboxQueue::<Reminder>::new("reminders"))]
 async fn remind(email: &Email) -> HandlerOutcome {
-    tracing::info!(to = %email.to, "reminding");
+    tracing::info!(email.id, "reminding");
     HandlerOutcome::ack()
 }
 
@@ -150,6 +150,7 @@ impl Publish<Sqlite> for Welcome {
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -186,9 +187,11 @@ mod tests {
         let (url, _pool, _keeper) = database("sqlx_tables_spec").await?;
         let tb = TestApp::start(service(&url)).await?;
         let welcome = Email {
+            id: 1,
             to: "new@example.com".to_owned(),
         };
         let reminder = Email {
+            id: 2,
             to: "late@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()

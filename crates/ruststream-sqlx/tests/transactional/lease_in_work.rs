@@ -12,8 +12,12 @@ use sqlx::Pool;
 use super::{JOB, Job, LEASE, POLL, audit};
 use crate::live;
 
-/// Longer than half the lease: the broker extends the lease while the handler works.
-const OUTLASTS: Duration = Duration::from_millis(1200);
+/// How long the handler waits to see the extension waiting for it before it gives up: under the
+/// ten seconds a publish waits for its delivery, so the test fails by what the handler saw.
+const DEADLINE: Duration = Duration::from_secs(8);
+
+/// How often it looks. MySQL refreshes what `innodb_trx` shows only after 100 ms with no reader.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// Another claim's lease on every plain job, as a claim writes it once the delivery's lease ran
 /// out: an expiry an hour away, and the attempt counted. Text for the dialect `dialect` names.
@@ -51,6 +55,45 @@ live::lease_stands! {
             .route::<Plain>("plain")
     }
 
+    /// Whether the broker's extension shows as waiting for what the handler's transaction holds.
+    /// A server names the statements of this test's database that wait for a lock. SQLite names
+    /// none: with its one worker busy the subscription claims nothing, so a connection out of the
+    /// pool beside the handler's, look after look, is the extension's.
+    async fn extension_waits(pool: &Pool<Db>, dialect: &str) -> bool {
+        let waiting = match dialect {
+            "postgres" => Some(
+                "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND cardinality(pg_blocking_pids(pid)) > 0",
+            ),
+            "mysql" => Some(
+                "SELECT COUNT(*) FROM information_schema.innodb_trx AS trx \
+                 JOIN information_schema.processlist AS session \
+                 ON session.id = trx.trx_mysql_thread_id \
+                 WHERE session.db = DATABASE() AND trx.trx_state = 'LOCK WAIT'",
+            ),
+            _ => None,
+        };
+        tokio::time::timeout(DEADLINE, async {
+            let mut seen = 0;
+            while seen < 3 {
+                tokio::time::sleep(LOOK).await;
+                let waits = match waiting {
+                    Some(count) => {
+                        sqlx::query_scalar::<_, i64>(count)
+                            .fetch_one(pool)
+                            .await
+                            .expect("the server's waits read")
+                            > 0
+                    }
+                    None => pool.size() as usize > pool.num_idle() + 1,
+                };
+                seen = if waits { seen + 1 } else { 0 };
+            }
+        })
+        .await
+        .is_ok()
+    }
+
     async fn notes(db: &live::Database<Db>) -> Vec<String> {
         sqlx::query_scalar("SELECT note FROM audit ORDER BY note")
             .fetch_all(&db.pool)
@@ -59,7 +102,11 @@ live::lease_stands! {
     }
 
     #[subscriber(InboxQueue::<Plain>::new("plain"))]
-    async fn holding(job: &Job, Ctx(mut tx): Ctx<keys::Tx<Db>>) -> HandlerOutcome {
+    async fn holding(
+        job: &Job,
+        Ctx(mut tx): Ctx<keys::Tx<Db>>,
+        Ctx(pool): Ctx<keys::Pool<Db>>,
+    ) -> HandlerOutcome {
         sqlx::raw_sql(held_up(DIALECT.name()))
             .execute(&mut *tx)
             .await
@@ -68,8 +115,13 @@ live::lease_stands! {
             .execute(&mut *tx)
             .await
             .expect("the audit row writes");
-        // The handler's own work, through a round of extensions, which waits for it.
-        tokio::time::sleep(OUTLASTS).await;
+        // The handler's own work lasts until a round of extensions waits for it.
+        if !extension_waits(&pool, DIALECT.name()).await {
+            sqlx::raw_sql(audit(job, "no extension waited"))
+                .execute(&mut *tx)
+                .await
+                .expect("the audit row writes");
+        }
         HandlerOutcome::ack()
     }
 
@@ -88,8 +140,12 @@ live::lease_stands! {
             .to("plain")
             .publish()
             .await
-            .expect("the publish settles");
-        assert_eq!(notes(&db).await, ["held"], "the acknowledgement kept the handler's write");
+            .expect("the publish settles: nothing holds the acknowledgement up");
+        assert_eq!(
+            notes(&db).await,
+            ["held"],
+            "the extension waited, and the acknowledgement kept the handler's write"
+        );
         assert_eq!(db.count("plain_jobs").await, 0, "and finished the job");
         tb.shutdown().await.expect("the app stops");
         db.finish().await;

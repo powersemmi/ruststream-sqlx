@@ -74,7 +74,7 @@ impl Handle<Email> for Mail {
         _outs: &(),
         ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %email.to, group = ctx.name(), "sending");
+        tracing::info!(email.id, group = ctx.name(), "sending");
         ready(Ok(()))
     }
 }
@@ -131,6 +131,7 @@ impl Publish<MySql> for SendEmail {
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
 struct Email {
+    id: u64,
     to: String,
 }
 
@@ -156,6 +157,7 @@ mod tests {
         sqlx::raw_sql(SCHEMA).execute(&db.pool).await?;
         let tb = TestApp::start(service(&db.url())).await?;
         let email = Email {
+            id: 1,
             to: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<MySql>>()

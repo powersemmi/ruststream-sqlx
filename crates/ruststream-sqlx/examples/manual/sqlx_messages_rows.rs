@@ -63,11 +63,15 @@ impl Handle<Mail> for Sender {
         _outs: &(),
         _ctx: &mut Context<'_>,
     ) -> impl Future<Output = Result<(), HandlerOutcome>> {
-        tracing::info!(to = %mail.recipient, subject = ?mail.subject, mail.attempt, "sending");
+        tracing::info!(mail.id, mail.attempt, "sending");
+        deliver(&mail.recipient, mail.subject.as_deref());
         ready(Ok(()))
     }
 }
 // --8<-- [end:rows]
+
+/// A stand-in for the mail client: a service hands the address and the subject to its provider here.
+fn deliver(_to: &str, _subject: Option<&str>) {}
 
 /// The service on the database `url` names.
 fn service(url: &str) -> RustStream {

@@ -50,6 +50,7 @@ impl Publish<Sqlite> for Job {
 #[subscriber(InboxQueue::<Job>::new("signups"), reply)]
 async fn greet(signup: &Signup) -> Welcome {
     Welcome {
+        id: signup.id,
         email: signup.email.clone(),
     }
 }
@@ -57,7 +58,7 @@ async fn greet(signup: &Signup) -> Welcome {
 // The welcome's row wakes this subscription: no poll interval in between.
 #[subscriber(InboxQueue::<Job>::new("welcome"))]
 async fn send(welcome: &Welcome) -> HandlerOutcome {
-    tracing::info!(to = %welcome.email, "sending the welcome");
+    tracing::info!(welcome.id, "sending the welcome");
     HandlerOutcome::ack()
 }
 
@@ -100,12 +101,14 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS jobs (
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "signups")]
 struct Signup {
+    id: u64,
     email: String,
 }
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 #[outgoing(name = "welcome")]
 struct Welcome {
+    id: u64,
     email: String,
 }
 
@@ -142,6 +145,7 @@ mod tests {
         let (url, pool, _keeper) = database("sqlx_wake").await?;
         let tb = TestApp::start(service(&url)).await?;
         let signup = Signup {
+            id: 1,
             email: "ada@example.com".to_owned(),
         };
         // Both subscriptions found the table empty as they opened, and wait their hour.
@@ -158,6 +162,7 @@ mod tests {
             .subscriber("welcome")
             .assert_called_once()
             .with(&Welcome {
+                id: 1,
                 email: "ada@example.com".to_owned(),
             })
             .settled(HandlerOutcome::ack());

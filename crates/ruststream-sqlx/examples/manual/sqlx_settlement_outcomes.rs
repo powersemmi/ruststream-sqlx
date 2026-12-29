@@ -109,7 +109,7 @@ fn service(url: &str) -> RustStream {
 /// A stand-in for the mail server: it greylists the first delivery of every message.
 async fn deliver(mail: &Mail, attempt: Option<u64>) -> bool {
     tokio::task::yield_now().await;
-    tracing::info!(to = %mail.to, ?attempt, "delivering");
+    tracing::info!(mail.id, ?attempt, "delivering");
     attempt != Some(1)
 }
 
@@ -143,6 +143,7 @@ impl Publish<Sqlite> for SendMail {
 #[schemars(crate = "ruststream::schemars")]
 #[outgoing(name = "mail")]
 struct Mail {
+    id: u64,
     to: String,
 }
 
@@ -187,6 +188,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_settlement_outcomes_retry").await?;
         let tb = TestApp::start(service(&url)).await?;
         let mail = Mail {
+            id: 1,
             to: "ada@example.com".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()
@@ -210,6 +212,7 @@ mod tests {
         let (url, pool, _keeper) = database("manual_sqlx_settlement_outcomes_drop").await?;
         let tb = TestApp::start(service(&url)).await?;
         let mail = Mail {
+            id: 2,
             to: "nobody".to_owned(),
         };
         tb.broker::<SqlxBroker<Sqlite>>()
