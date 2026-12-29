@@ -38,13 +38,17 @@ live::matrix! {
             let mut deliveries = std::pin::pin!(subscriber.stream());
             // Every delivery stays in work, as with workers that never finish.
             let mut held = Vec::new();
-            while let Ok(Some(next)) = tokio::time::timeout(QUIET, deliveries.next()).await {
-                held.push(next.expect("a claim"));
-            }
             // A lease holds no connection, so every row goes into work; a delivery of the other
             // forms holds one, and the subscription stops one short of the pool.
             let expected = if LEASED { ROWS } else { size - 1 };
-            assert_eq!(held.len(), expected, "deliveries in work");
+            while held.len() < expected {
+                let next = tokio::time::timeout(live::GUARD, deliveries.next()).await;
+                held.push(next.expect("a delivery comes").expect("a row").expect("a claim"));
+            }
+            // Nothing tells when a claim is not coming, so the subscription is watched for a
+            // while: a slow database cannot fail this, only shorten what it shows.
+            let more = tokio::time::timeout(QUIET, deliveries.next()).await;
+            assert!(more.is_err(), "deliveries in work stop at {expected}");
             let lent = tokio::time::timeout(LEND, db.pool.acquire()).await;
             let conn = lent.expect("the pool lends its last connection").expect("a connection");
             drop(conn);

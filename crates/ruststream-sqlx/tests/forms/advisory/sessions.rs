@@ -5,7 +5,9 @@
 
 use std::collections::BTreeSet;
 use std::pin::pin;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use ruststream::prelude::*;
@@ -20,6 +22,9 @@ use sqlx::pool::PoolOptions;
 
 use super::{AT_ONCE, POLL, assert_no_lock, payload_id};
 use crate::live::{self, NextBatch};
+
+/// How long a claimer waits for its next row before it looks whether any is left.
+const LOOK: Duration = Duration::from_millis(100);
 
 live::advisory_stands! {
     // A batch takes a connection per delivery: what the pool spares at once, never a wait for a
@@ -153,7 +158,8 @@ live::advisory_stands! {
     async fn two_brokers_never_share_a_row() {
         let Some(db) = database().await else { return };
         let ids: BTreeSet<i64> = db.plain_ids(40).await;
-        let claim = async move |pool: Pool<Db>| -> Vec<i64> {
+        let acked = Arc::new(AtomicUsize::new(0));
+        let claim = async move |pool: Pool<Db>, acked: Arc<AtomicUsize>, total: usize| -> Vec<i64> {
             let connected = SqlxBroker::new(pool)
                 .poll_interval(Duration::from_millis(10))
                 .connect()
@@ -166,12 +172,20 @@ live::advisory_stands! {
             let mut taken = Vec::new();
             {
                 let mut deliveries = pin!(subscriber.stream());
-                while let Ok(Some(next)) =
-                    tokio::time::timeout(Duration::from_millis(500), deliveries.next()).await
-                {
-                    let delivery = next.expect("a claim");
+                let mut progress = Instant::now();
+                // Until the two claimers acknowledged every row between them: a claim that brings
+                // nothing for a while is asked again, as the other one may have taken the last row.
+                while acked.load(Ordering::Acquire) < total {
+                    let next = tokio::time::timeout(LOOK, deliveries.next()).await;
+                    let Ok(next) = next else {
+                        assert!(progress.elapsed() < live::GUARD, "every row is claimed");
+                        continue;
+                    };
+                    progress = Instant::now();
+                    let delivery = next.expect("the stream goes on").expect("a claim");
                     taken.push(payload_id(&delivery));
                     delivery.ack().await.expect("the acknowledgement");
+                    acked.fetch_add(1, Ordering::AcqRel);
                 }
             }
             drop(subscriber);
@@ -179,8 +193,8 @@ live::advisory_stands! {
             taken
         };
         let (first, second) = tokio::join!(
-            tokio::spawn(claim(db.pool.clone())),
-            tokio::spawn(claim(db.pool.clone())),
+            tokio::spawn(claim(db.pool.clone(), Arc::clone(&acked), ids.len())),
+            tokio::spawn(claim(db.pool.clone(), Arc::clone(&acked), ids.len())),
         );
         let (first, second) = (first.expect("joins"), second.expect("joins"));
         let shared: Vec<_> = first.iter().filter(|id| second.contains(id)).collect();
