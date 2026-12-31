@@ -18,6 +18,7 @@ The service's [`Publish`](../publishing/index.md) writes the column, with [`Head
 A JSON string holds UTF-8 text only, so a header value that is not UTF-8 would come back changed.
 Such a publish fails with [`SqlxBrokerError::Header`](../broker/errors.md) before the service's `Publish` runs, and a header never reaches the table changed.
 A table without a headers column holds no header at all, and refuses a publish that carries one.
+A retry copy or a dead letter that another broker's subscription sends into such a table arrives without its headers.
 A column of the service's own type implements [`HeaderColumn`](./header-column.md), and a table whose headers are columns of their own takes the [headers layout](./inbox-headers.md).
 
 ## Example

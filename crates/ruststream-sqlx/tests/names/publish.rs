@@ -6,13 +6,27 @@
 #![cfg(all(feature = "inbox", feature = "chrono", feature = "json"))]
 
 use chrono::{TimeDelta, Utc};
+use ruststream::memory::MemoryBroker;
+use ruststream::prelude::*;
+use ruststream::testing::TestApp;
 use ruststream::{
     Broker, ConnectedBroker, HeaderMap, OutgoingMessage, PublishMessageError, PublishPolicy,
     Publisher,
 };
 use ruststream_sqlx::{Insert, Repository, Routed, SqlxBroker, SqlxBrokerError};
+use serde::{Deserialize, Serialize};
 
 use crate::live;
+
+#[derive(Debug, Serialize, Deserialize, Outgoing)]
+struct Letter {
+    id: u64,
+}
+
+#[subscriber("letters")]
+async fn unanswered(_letter: &Letter) -> HandlerOutcome {
+    HandlerOutcome::retry()
+}
 
 live::matrix! {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -205,6 +219,70 @@ live::matrix! {
         assert_eq!(db.plain_rows("plain_jobs").await, Vec::<Vec<u8>>::new());
         assert_eq!(db.email_rows("email_jobs").await, []);
         connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_publisher_says_whether_its_table_keeps_headers() {
+        let Some(db) = database().await else { return };
+        let connected = SqlxBroker::new(db.pool.clone())
+            .route::<SendEmail>("emails")
+            .route::<Plain>("plain")
+            .connect()
+            .await
+            .expect("the broker connects");
+        let routed = Routed
+            .pair(&connected)
+            .await
+            .expect("the route table pairs");
+        assert!(routed.carries_headers("emails"));
+        assert!(!routed.carries_headers("plain"));
+        let emails = Repository::<SendEmail>::default()
+            .pair(&connected)
+            .await
+            .expect("the repository pairs");
+        assert!(emails.carries_headers("emails"));
+        let plain = Repository::<Plain>::default()
+            .pair(&connected)
+            .await
+            .expect("the repository pairs");
+        assert!(!plain.carries_headers("plain"));
+        connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+
+    /// The runtime drops the original before it sends the copy, so a copy the table refuses over
+    /// a header is a lost message.
+    #[tokio::test]
+    async fn a_dead_letter_of_another_broker_reaches_a_table_without_headers() {
+        let Some(db) = database().await else { return };
+        let jobs = SqlxBroker::new(db.pool.clone())
+            .route::<Plain>("plain")
+            .bindable();
+        let to_jobs = jobs.bind(Routed);
+        let app = RustStream::new(AppInfo::new("letters", "0.0.0"))
+            .with_broker(MemoryBroker::new(), |b| {
+                b.include(unanswered)
+                    .max_attempts(nonzero!(1u32))
+                    .dead_letter("plain")
+                    .out_retry(to_jobs)
+            })
+            .with_broker(jobs, |b| b);
+        let tb = TestApp::start(app).await.expect("the app starts");
+        let mut tenant = HeaderMap::new();
+        tenant.insert("x-tenant", "acme");
+        tb.broker::<MemoryBroker>()
+            .message(&Letter { id: 7 })
+            .to("letters")
+            .with_headers(tenant)
+            .publish()
+            .await
+            .expect("the publish settles");
+        assert_eq!(
+            db.plain_rows("plain_jobs").await,
+            [br#"{"id":7}"#.to_vec()]
+        );
+        tb.shutdown().await.expect("the app stops");
         db.finish().await;
     }
 

@@ -233,4 +233,8 @@ where
             Err(error) => Err(PublishMessageError::with_message(error, msg)),
         }
     }
+
+    fn carries_headers(&self, _destination: &str) -> bool {
+        Row::keeps_headers()
+    }
 }

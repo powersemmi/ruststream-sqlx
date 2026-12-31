@@ -480,6 +480,10 @@ where
         <Settings::Headers as HeadersAxis<Row>>::take(self)
     }
 
+    fn keeps_headers() -> bool {
+        <Settings::Headers as HeadersAxis<Row>>::KEEPS
+    }
+
     fn unfit_header(headers: &HeaderMap) -> Option<&str> {
         <Settings::Headers as HeadersAxis<Row>>::unfit(headers)
     }

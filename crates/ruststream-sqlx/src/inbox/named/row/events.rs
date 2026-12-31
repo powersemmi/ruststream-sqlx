@@ -132,6 +132,11 @@ where
         mem::take(&mut self.headers)
     }
 
+    fn keeps_headers() -> bool {
+        // As below: the route's own row answers for the table.
+        false
+    }
+
     fn unfit_header(headers: &HeaderMap) -> Option<&str> {
         // Nothing publishes through a by-name row: the route's own row writes the table.
         engine::first_header(headers)
