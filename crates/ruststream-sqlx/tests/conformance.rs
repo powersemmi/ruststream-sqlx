@@ -2,8 +2,9 @@
 //! subscriptions of a payload-mode table, the lifecycle ladder and the retry cap through a typed
 //! descriptor and repository, the carried lane of a row-mode table, for single deliveries and for
 //! batches, what each settlement means on the server and in process, the shutdown, the backlog and
-//! the refusals of the in-process transport against the server's, batches on the payload lane, the
-//! order of a key, and the generated document's silence about credentials.
+//! the refusals of the in-process transport against the server's, batches on the payload lane, which
+//! subscriptions declare them, the order of a key, and the generated document's silence about
+//! credentials.
 //!
 //! Two suites of the core do not apply. `lifecycle::shared_handle_closes` checks clones of a
 //! shareable connected form, and the connected broker is not `Clone`. `message_shape::publish_options`
@@ -27,8 +28,10 @@ use ruststream::conformance::in_process::{self, Refusal};
 use ruststream::conformance::lifecycle::Unsent;
 use ruststream::conformance::{capabilities, harness, lifecycle, message_shape, retry, settlement};
 use ruststream::testing::Backlog;
-use ruststream::{Bytes, Connected, PublishPolicy, Publisher, nonzero};
-use ruststream_sqlx::{InboxQueue, Repository, Routed, SqlxBroker};
+use ruststream::{
+    Bytes, Connected, PublishPolicy, Publisher, Subscribe, Subscriber, SubscriptionSource, nonzero,
+};
+use ruststream_sqlx::{InboxQueue, Repository, Routed, SqlxBroker, Transactional};
 use sqlx::Pool;
 use sqlx::pool::PoolOptions;
 
@@ -294,6 +297,22 @@ live::matrix! {
         ))
         .await;
         db.finish().await;
+    }
+
+    /// The core refuses its client-side buffer over a subscription that declares batches, so one
+    /// that delivers none must not declare them. The batch suite holds the plain subscription.
+    #[test]
+    fn only_a_plain_descriptor_declares_batches() {
+        type Broker = Connected<SqlxBroker<Db>>;
+        type Of<Source> = <Source as SubscriptionSource<Broker>>::Subscriber;
+        type ByName = <Broker as Subscribe>::Subscriber;
+
+        let declared = [
+            <Of<InboxQueue<LifecycleRow>> as Subscriber>::DELIVERS_BATCHES,
+            <Of<InboxQueue<LifecycleRow, Transactional>> as Subscriber>::DELIVERS_BATCHES,
+            <ByName as Subscriber>::DELIVERS_BATCHES,
+        ];
+        assert_eq!(declared, [true, false, false], "plain, transactional, by name");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
