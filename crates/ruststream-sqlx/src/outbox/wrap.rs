@@ -3,7 +3,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use ruststream::{OutgoingFor, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher};
+use ruststream::{
+    Headers, OutgoingFor, OutgoingMessage, PublishMessageError, PublishOutcome, Publisher,
+};
 use sqlx::Database;
 
 use super::OUTBOX_ID_HEADER;
@@ -150,5 +152,13 @@ where
                 None => PublishMessageError::new(error),
             }
         })
+    }
+
+    fn base_headers(&self) -> Option<&Headers> {
+        self.live.base_headers()
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        self.live.carries_headers(destination)
     }
 }

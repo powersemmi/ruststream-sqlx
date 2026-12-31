@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
+use std::future::{self, Future};
 use std::io;
+use std::iter;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -14,6 +17,7 @@ use chrono::{DateTime, Utc};
 use ruststream::memory::prelude::*;
 use ruststream::runtime::{Outgoing, PublishContext};
 use ruststream::testing::TestApp;
+use ruststream::{FromFramework, Lend, OutgoingFor, PublishOutcome};
 use ruststream_sqlx::outbox::{Nil, OUTBOX_ID_HEADER, Outbox, Registered};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -190,6 +194,61 @@ fn chain(error: &(dyn Error + 'static)) -> String {
         source = next.source();
     }
     text
+}
+
+/// A publisher that puts a tenant under every message, sends headers to `notes` alone, and keeps
+/// the tenant of each message it was given.
+#[derive(Clone)]
+struct Tenanted {
+    base: ruststream::Headers,
+    sent: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Publisher for Tenanted {
+    type Payload = Lend;
+    type Error = io::Error;
+    type Options = ();
+
+    fn send<'msg>(
+        &self,
+        msg: OutgoingFor<'msg, Lend>,
+        _options: Option<&()>,
+        _by: FromFramework,
+    ) -> impl Future<Output = PublishOutcome<'msg, io::Error, Lend>> {
+        let tenant = msg.headers().get_str("tenant").map(str::to_owned);
+        self.sent.lock().expect("no test panicked").push(tenant);
+        future::ready(Ok(()))
+    }
+
+    fn base_headers(&self) -> Option<&ruststream::Headers> {
+        Some(&self.base)
+    }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        destination == "notes"
+    }
+}
+
+/// The builder and the runtime ask the wrapper, not the publisher under it, what headers every
+/// message starts with and whether a destination keeps them.
+#[tokio::test]
+async fn a_wrapped_publisher_keeps_its_own_headers() {
+    let live = Tenanted {
+        base: iter::once(("tenant", "acme")).collect(),
+        sent: Arc::default(),
+    };
+    let publisher = Outbox::<sqlx::Sqlite>::deferred().wrap(live.clone());
+
+    publisher
+        .message(&Note { id: 1 })
+        .publish()
+        .await
+        .expect("the note is sent");
+
+    let sent = live.sent.lock().expect("no test panicked").clone();
+    assert_eq!(sent, [Some("acme".to_owned())]);
+    assert!(publisher.carries_headers("notes"));
+    assert!(!publisher.carries_headers("orders"));
 }
 
 stands! {
