@@ -1,4 +1,5 @@
-//! A by-name subscription of a row that overrides an event settles through the service's code.
+//! A by-name subscription of a row that overrides an event settles through the service's code:
+//! its own `ack` moves the job from the queue into an archive.
 
 #![cfg(all(
     feature = "inbox",
@@ -35,10 +36,14 @@ struct AckedJob {
 
 impl Ack<Postgres> for AckedJob {
     async fn ack(conn: &mut PgConnection, id: &i64) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE acked_jobs SET acked = true WHERE id = $1")
-            .bind(id)
-            .execute(conn)
-            .await?;
+        // One statement, so the job is never in both tables or in neither.
+        sqlx::query(
+            "WITH done AS (DELETE FROM acked_jobs WHERE id = $1 RETURNING payload) \
+             INSERT INTO acked_archive (payload) SELECT payload FROM done",
+        )
+        .bind(id)
+        .execute(conn)
+        .await?;
         Ok(())
     }
 }
@@ -64,6 +69,10 @@ async fn acknowledge(_task: &Task) -> HandlerOutcome {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_by_name_row_with_its_own_ack_settles_through_it() {
     let Some(db) = database().await else { return };
+    sqlx::raw_sql("CREATE TABLE acked_archive (payload BYTEA NOT NULL)")
+        .execute(&db.pool)
+        .await
+        .expect("the archive is created");
     let broker = SqlxBroker::new(db.pool.clone())
         .poll_interval(Duration::from_millis(20))
         .route::<AckedJob>("acked");
@@ -80,14 +89,18 @@ async fn a_by_name_row_with_its_own_ack_settles_through_it() {
         .subscriber("acked")
         .assert_called_once()
         .settled(HandlerOutcome::ack());
-    let acked: Vec<bool> = sqlx::query_scalar("SELECT acked FROM acked_jobs")
+    let archived: Vec<Vec<u8>> = sqlx::query_scalar("SELECT payload FROM acked_archive")
         .fetch_all(&db.pool)
         .await
-        .expect("the table reads");
+        .expect("the archive reads");
+    let archived: Vec<Task> = archived
+        .iter()
+        .map(|payload| serde_json::from_slice(payload).expect("an archived job decodes"))
+        .collect();
     assert_eq!(
-        acked,
-        [true],
-        "the service's ack marked the row; the default would delete it"
+        archived,
+        [Task { n: 1 }],
+        "the service's ack archived the job; the default would only delete it"
     );
     tb.shutdown().await.expect("the app stops");
     let _ = |row: AckedJob| (row.id, row.payload);
