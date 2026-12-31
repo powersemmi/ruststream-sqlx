@@ -69,6 +69,10 @@ pub trait Events<DB: QueueDatabase>: QueueRow + for<'r> FromRow<'r, DB::Row> + U
     /// The delivery's headers, moved out of the `headers` field; none without one.
     fn take_headers(&mut self) -> HeaderMap;
 
+    /// Whether the table has a place for headers: `false` where a publish that carries one is
+    /// refused whatever the header.
+    fn keeps_headers() -> bool;
+
     /// The first of `headers` the row cannot hold byte for byte: any of them where it has no
     /// `headers` field.
     fn unfit_header(headers: &HeaderMap) -> Option<&str>;

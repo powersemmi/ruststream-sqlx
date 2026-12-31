@@ -63,6 +63,9 @@ pub(crate) trait Route<DB: Database>: Send + Sync {
         name: &'a str,
     ) -> BoxFuture<'a, Result<ErasedStream, SqlxBrokerError>>;
 
+    /// Whether the route's table has a place for headers.
+    fn keeps_headers(&self) -> bool;
+
     /// The row type, for messages.
     fn row(&self) -> &'static str;
 }
@@ -103,6 +106,10 @@ where
         name: &'a str,
     ) -> BoxFuture<'a, Result<ErasedStream, SqlxBrokerError>> {
         named::erased::<DB, Row>(shared, form, name)
+    }
+
+    fn keeps_headers(&self) -> bool {
+        Row::keeps_headers()
     }
 
     fn row(&self) -> &'static str {

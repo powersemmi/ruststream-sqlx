@@ -287,6 +287,9 @@ pub trait HeadersAxis<Row> {
     /// Where a delivery keeps its header map.
     type Cell: Default + Send + Sync + 'static;
 
+    /// Whether the table has a place for headers.
+    const KEEPS: bool;
+
     /// The header map moved out of the row.
     fn take(row: &mut Row) -> HeaderMap;
 
@@ -379,6 +382,8 @@ macro_rules! map_cell {
 impl<Row> HeadersAxis<Row> for Unset {
     type Cell = HeaderMap;
 
+    const KEEPS: bool = false;
+
     fn take(_: &mut Row) -> HeaderMap {
         HeaderMap::new()
     }
@@ -397,6 +402,8 @@ impl<Row> HeadersAxis<Row> for Unset {
 impl<Row: HeaderRow> HeadersAxis<Row> for Set<Headers> {
     type Cell = HeaderMap;
 
+    const KEEPS: bool = true;
+
     fn take(row: &mut Row) -> HeaderMap {
         row.headers_mut().take_headers()
     }
@@ -414,6 +421,8 @@ impl<Row: HeaderRow> HeadersAxis<Row> for Set<Headers> {
 
 impl<Row: HeaderFields> HeadersAxis<Row> for Set<spec::HeaderFields> {
     type Cell = LazyHeaders;
+
+    const KEEPS: bool = true;
 
     fn take(_: &mut Row) -> HeaderMap {
         HeaderMap::new()

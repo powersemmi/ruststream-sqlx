@@ -228,4 +228,12 @@ impl<DB: QueueDatabase> Publisher for RoutedPublisher<DB> {
         }
         inserted.map_err(|error| PublishMessageError::with_message(error, msg))
     }
+
+    fn carries_headers(&self, destination: &str) -> bool {
+        // A name without a route fails its publish whatever the message carries.
+        self.shared
+            .routes
+            .find_with_wake(destination)
+            .is_none_or(|(route, _)| route.keeps_headers())
+    }
 }
