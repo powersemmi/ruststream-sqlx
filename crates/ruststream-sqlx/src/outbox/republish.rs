@@ -80,7 +80,11 @@ where
         headers.insert(OUTBOX_ID_HEADER, id_value(record.id()));
         let payload = <Live::Payload as PayloadForm>::Form::from(record.payload());
         let msg = OutgoingMessage::with_payload(record.name(), payload).with_headers(headers);
-        if let Err(source) = publisher.publish(msg, None).await {
+        // The record is already serialized and this path has only the live publisher, which gets
+        // the message as it is: through `Publisher::publish`.
+        #[allow(deprecated)]
+        let sent = publisher.publish(msg, None).await;
+        if let Err(source) = sent {
             return Err(OutboxError::Republish {
                 name,
                 record: type_name::<Record>(),

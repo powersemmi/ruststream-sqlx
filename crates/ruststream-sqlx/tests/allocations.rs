@@ -314,6 +314,7 @@ fn header_map_cost() -> u64 {
 /// `WARMUP` of them, each while `subscriber` waits on its interval with nothing to claim: the
 /// publish wakes it, and it claims and acknowledges the row outside the measure. `pool` is the
 /// broker's one connection, which the subscription's empty claim holds until it reaches its wait.
+#[allow(deprecated)] // The pin counts `Publisher::publish`, the trait method itself.
 async fn publish_waking<Live, Subscription>(
     pool: &PgPool,
     publisher: &Live,
@@ -458,6 +459,7 @@ where
 
 /// Allocations per message to publish `MESSAGES` messages to `plain` through `publisher`, after
 /// `WARMUP` of them.
+#[allow(deprecated)] // The pin counts `Publisher::publish`, the trait method itself.
 async fn publish<Live>(publisher: &Live) -> u64
 where
     Live: Publisher<Payload = Lend, Options = ()>,

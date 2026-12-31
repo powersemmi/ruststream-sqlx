@@ -138,7 +138,11 @@ where
         } else {
             msg
         };
-        self.live.publish(msg, options).await.map_err(|refused| {
+        // The message is already built, and it goes on to the wrapped publisher unchanged through
+        // `Publisher::publish`, which reaches its `send` when that is all it implements.
+        #[allow(deprecated)]
+        let sent = self.live.publish(msg, options).await;
+        sent.map_err(|refused| {
             let (error, msg) = refused.into_parts();
             let error = TrackedPublishError::Publish(error);
             match msg {
