@@ -32,7 +32,7 @@ quote = "1"
 syn = "3"
 thiserror = "2"
 trybuild = "1.0.121"
-ruststream = { version = "0.8", default-features = false, features = ["tokio"] }
+ruststream = { version = "0.8.2", default-features = false, features = ["tokio"] }
 # The drivers come from the `postgres` and `mysql` features; TLS and the compile-time macros come
 # from the service's own sqlx dependency, which cargo unifies with this one.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }

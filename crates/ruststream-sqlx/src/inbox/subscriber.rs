@@ -922,6 +922,9 @@ where
     type Message = InboxDelivery<DB, Row, Mode>;
     type Error = SqlxBrokerError;
 
+    // The batch impl below is for the plain mode alone.
+    const DELIVERS_BATCHES: bool = !Mode::TRANSACTIONAL;
+
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
         let claims = Claims::new(claim_one::<DB, Row>);
         futures::stream::unfold((self, claims), |(subscriber, mut claims)| async move {

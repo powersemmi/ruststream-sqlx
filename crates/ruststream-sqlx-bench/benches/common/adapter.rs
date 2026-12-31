@@ -117,6 +117,7 @@ pub async fn advisory(pool: PgPool, latch: Latch) {
 /// The row lock form, each delivery answered through the connected broker's default publisher,
 /// `Routed`, before it is acknowledged: the encode into a buffer the loop keeps, as a dispatch loop
 /// reuses one.
+#[allow(deprecated)] // The loop driven by hand replies through `Publisher::publish`.
 pub async fn reply(pool: PgPool, latch: Latch) {
     let connected = connect(SqlxBroker::new(pool).route::<ReplyJob>(REPLIES)).await;
     let publisher = Routed.pair(&connected).await.expect("the publisher pairs");
@@ -202,6 +203,7 @@ pub async fn batch(pool: PgPool, latch: Latch) {
 
 /// Publishes through `publisher` once per delivery the latch expects: the encode into a buffer
 /// the loop keeps, as a publish inside a handler's dispatch loop reuses one, then the publish.
+#[allow(deprecated)] // The loop driven by hand publishes through `Publisher::publish`.
 async fn publish(publisher: &impl Publisher<Payload = Lend, Options = ()>, latch: &Latch) {
     let mut buffer = Vec::new();
     for _ in 0..latch.total() {

@@ -271,6 +271,7 @@ pub(super) async fn assert_outbox(pool: &PgPool) {
 /// A publish through `wrap`, which records a message as the publish middleware does, against the
 /// raw insert followed by the same publish with the id header's value static, on a
 /// `MemoryBroker` nothing subscribes to.
+#[allow(deprecated)] // The pin counts `Publisher::publish`, the trait method itself.
 async fn assert_tracked_publish(pool: &PgPool) {
     let connected = MemoryBroker::new()
         .connect()

@@ -1,6 +1,8 @@
 //! The broker's lifecycle and its publishing side, against each stand and form: repositories,
 //! routes, the `Closed` flag, the connect check, and the server it describes.
 
+// The tests here publish through `Publisher::publish`, the trait method itself.
+#![allow(deprecated)]
 #![cfg(all(feature = "inbox", feature = "chrono", feature = "json"))]
 
 use chrono::{TimeDelta, Utc};
