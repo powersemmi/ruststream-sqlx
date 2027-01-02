@@ -60,6 +60,12 @@ pub(super) struct Skew {
     seen: Option<SystemTime>,
     /// The last wait for the time the wake owes; zero before the first.
     slept: Duration,
+    /// `slept` before the wait in progress, restored where a settlement cuts that wait short. Kept
+    /// here, off the subscription's futures.
+    slept_before: Duration,
+    /// The settlements counted when the claim being waited after started: one past it ends the
+    /// wait. `None` where no rows share a lock key, and after a batch claim.
+    pub(super) settled_past: Option<usize>,
     /// The database's lead as last asked, and when; `None` inside for a database that is not
     /// ahead, or a question that failed.
     asked: Option<(Instant, Option<Duration>)>,
@@ -106,13 +112,15 @@ where
     Row: Events<DB>,
     Mode: InboxMode,
 {
-    /// Waits, after a claim that left room, for a wake, the poll, or the time a woken claim owes.
+    /// Waits, after a claim that left room, for a wake, the poll, the time a woken claim owes, or,
+    /// where rows share a lock key, a settlement.
     /// `None` once the broker is shut down.
     ///
     /// # Errors
     ///
     /// The question about the database's clock failed; nothing was waited.
     pub(super) async fn idle(&mut self) -> Option<Result<(), SqlxBrokerError>> {
+        self.skew.slept_before = self.skew.slept;
         let sleep = match self.owed().await {
             Ok(None) => self.queue.poll_interval,
             Ok(Some(due)) => {
@@ -133,6 +141,12 @@ where
         };
         tokio::select! {
             () = tokio::time::sleep(sleep) => {}
+            // The settlement may have freed the key the next row waits for. The wait for a time a
+            // wake owes was cut short, so the next one is not counted as twice it.
+            () = self.settled.change(self.skew.settled_past.unwrap_or_default()),
+                if self.skew.settled_past.is_some() => {
+                self.skew.slept = self.skew.slept_before;
+            }
             () = self.wake.notified() => {
                 // Only a table that can ask has a use for the time of a wake.
                 if self.queue.prepared.database_now.is_some() {

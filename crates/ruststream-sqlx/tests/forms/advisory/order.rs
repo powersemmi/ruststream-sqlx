@@ -58,7 +58,7 @@ struct Refused {
     advisory_lock = "order-{tenant}",
     custom(lock, unlock)
 )]
-struct Settled {
+pub(super) struct Settled {
     #[field(id, generated)]
     id: i64,
     #[field(attempt, generated)]
@@ -313,7 +313,7 @@ crate::live::advisory_stands! {
 /// A job whose lock key is its tenant, with the dialect's own lock events.
 #[derive(Debug, Inbox, FromRow)]
 #[inbox(table = "plain_jobs", advisory_lock = "order-{tenant}")]
-struct Grouped {
+pub(super) struct Grouped {
     #[field(id, generated)]
     id: i64,
     #[field(attempt, generated)]
