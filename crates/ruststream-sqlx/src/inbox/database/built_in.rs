@@ -291,6 +291,10 @@ impl<DB: BuiltInDialect> Lease for BuiltIn<DB> {
         self.0.stamp(spec)
     }
 
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        self.0.give_back(spec)
+    }
+
     fn claim_writes_lease(&self) -> bool {
         self.0.claim_writes_lease()
     }

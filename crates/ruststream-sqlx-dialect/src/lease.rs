@@ -373,6 +373,40 @@ pub trait Lease: Dialect {
     /// ```
     fn stamp(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError>;
 
+    /// The release of a claimed row no handler received: it frees the lease the delivery still
+    /// holds (`Param::Held`) and takes back the attempt the claim counted. `None`, the default,
+    /// releases such a row as a retry does, with the attempt spent.
+    ///
+    /// # Errors
+    ///
+    /// A [`StatementError`] when the table's description does not fit the statement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream_sqlx_dialect::{Column, Form, Lease, Sqlite, TableSpec};
+    ///
+    /// let spec = TableSpec::new(
+    ///     "jobs",
+    ///     Column::new("id"),
+    ///     Form::Lease(Column::new("locked_until")),
+    /// )
+    /// .attempt(Column::new("attempt"));
+    /// let release = Sqlite.give_back(&spec)?.map(|statement| statement.sql().to_owned());
+    /// assert_eq!(
+    ///     release.as_deref(),
+    ///     Some(
+    ///         "UPDATE `jobs` SET `locked_until` = NULL, `attempt` = `attempt` - 1 WHERE `id` = ? \
+    ///          AND `locked_until` = ?"
+    ///     ),
+    /// );
+    /// # Ok::<(), ruststream_sqlx_dialect::StatementError>(())
+    /// ```
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        let _ = spec;
+        Ok(None)
+    }
+
     /// Whether the lease claim writes the lease itself. A dialect whose lease claim only selects
     /// the rows answers `false`, and the claim's transaction then runs [`stamp`](Self::stamp) for
     /// each claimed row before it commits.

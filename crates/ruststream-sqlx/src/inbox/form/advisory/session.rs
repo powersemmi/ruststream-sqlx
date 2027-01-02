@@ -194,8 +194,8 @@ impl<DB: Database> Drop for Session<DB> {
     }
 }
 
-/// The sessions of one broker being closed, and the connections of claims cut short draining:
-/// `shutdown` waits until none is, and counts the closes of sessions that held a lock it waited
+/// The sessions of one broker being closed, the connections of claims cut short draining, and the
+/// releases of lease deliveries dropped unsettled: `shutdown` waits until none is, and counts the closes of sessions that held a lock it waited
 /// for.
 pub(crate) struct Closing {
     /// The closes started and not yet ended; in process, also the sessions of claims the book
@@ -232,6 +232,11 @@ impl Closing {
 
     /// Marks the start of `shutdown`: from here on, a session that held a lock and ends its close
     /// counts as closed by force.
+    /// Work `shutdown` waits for until the returned value drops: it ends by a limit of its own.
+    pub(crate) fn count(&'static self) -> Counted {
+        Counted::new(self, false)
+    }
+
     pub(crate) fn begin_shutdown(&self) {
         self.shutting.store(true, Ordering::SeqCst);
     }
@@ -347,7 +352,7 @@ impl Closing {
 }
 
 /// One close in flight, counted while it lives; `locked` where its session held a lock.
-struct Counted {
+pub(crate) struct Counted {
     closing: &'static Closing,
     locked: bool,
 }

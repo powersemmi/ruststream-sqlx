@@ -76,4 +76,5 @@ Shutdown does not return claimed rows by itself. Each form returns them in its o
 lock form when its transaction rolls back or its connection closes, the lease form when a dropped
 delivery releases its lease or the lease runs out, the advisory lock form when its lock is
 released. In a service the runtime drains the handlers before it shuts the broker down, and a
-handler aborted at the drain timeout drops its delivery.
+handler aborted at the drain timeout drops its delivery. Shutdown waits for the release of a
+dropped lease delivery, five seconds at most.

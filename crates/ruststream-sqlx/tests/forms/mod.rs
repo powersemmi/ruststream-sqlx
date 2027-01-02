@@ -18,3 +18,4 @@ mod fifo;
 mod groups;
 mod lease;
 mod shutdown;
+mod stop;

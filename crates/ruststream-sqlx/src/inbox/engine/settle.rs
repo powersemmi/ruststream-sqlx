@@ -55,6 +55,22 @@ pub(crate) async fn retry<DB: QueueDatabase, Row: Events<DB>>(
     Ok(settled(cx.queue, changed))
 }
 
+/// The release of a row no handler received; `None` where the queue has no such statement.
+///
+/// # Errors
+///
+/// The database's error.
+pub(crate) async fn give_back<DB: QueueDatabase, Row: Events<DB>>(
+    conn: &mut DB::Connection,
+    cx: &Settling,
+    id: &Row::Id,
+    held: &Row::Token,
+) -> Result<Settled, Error> {
+    let values = Values::settling(*cx, Event::Retry, id, Some(*held));
+    let changed = run::<DB, Row>(conn, cx.queue.prepared.give_back, values).await?;
+    Ok(settled(cx.queue, changed))
+}
+
 /// The default `retry_after(d)`.
 ///
 /// # Errors

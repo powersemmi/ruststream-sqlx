@@ -290,6 +290,10 @@ impl Lease for Sqlite {
         self.stamp_statement(spec)
     }
 
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        self.give_back_statement(spec)
+    }
+
     fn claim_counts_attempt(&self, spec: &TableSpec<'_>) -> bool {
         // `*` names no column, so the returned rows carry the attempt the claim wrote.
         spec.selects_all()

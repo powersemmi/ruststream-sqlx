@@ -360,6 +360,13 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> fmt::Debug for InboxSubscriber<DB
     }
 }
 
+/// A subscription that stops gives back the rows that waited for a worker.
+impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxSubscriber<DB, Row, Mode> {
+    fn drop(&mut self) {
+        self.ahead.drain(..).for_each(InboxDelivery::unseen);
+    }
+}
+
 impl<DB, Row, Mode> InboxSubscriber<DB, Row, Mode>
 where
     DB: QueueDatabase,

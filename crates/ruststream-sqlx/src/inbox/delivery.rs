@@ -17,9 +17,9 @@ use tokio::runtime::Handle;
 use super::broker::Shared;
 use super::claims::InWork;
 use super::database::QueueDatabase;
-use super::engine::{Claimed, Events, Now};
+use super::engine::{Claimed, Events};
 use super::form::advisory::LockHold;
-use super::form::lease::settle::release;
+use super::form::lease::settle::Unsettled;
 #[cfg(feature = "testing")]
 use super::form::lease::settle::release_in_process;
 use super::form::lease::{LeaseBook, Slot};
@@ -584,6 +584,50 @@ where
     }
 }
 
+impl<DB: QueueDatabase, Row: Events<DB>, Mode> InboxDelivery<DB, Row, Mode> {
+    /// Drops a delivery that still waits in its subscription, so no handler saw it: its row goes
+    /// back with the attempt the claim counted taken back. Only a lease claim leaves deliveries
+    /// waiting.
+    pub(super) fn unseen(mut self) {
+        #[cfg(feature = "testing")]
+        let in_process = self.in_process.take();
+        if let Some(Hold::Lease { book, slot, tx }) = self.hold.take() {
+            self.release_lease(
+                book,
+                slot,
+                tx,
+                Unsettled::Unseen,
+                #[cfg(feature = "testing")]
+                in_process,
+            );
+        }
+    }
+
+    /// Releases the row of a lease delivery dropped unsettled.
+    fn release_lease(
+        &self,
+        book: &'static LeaseBook<DB, Row>,
+        slot: Slot,
+        tx: Option<TxHold<DB>>,
+        unsettled: Unsettled,
+        #[cfg(feature = "testing")] in_process: Option<Arc<Shared<DB>>>,
+    ) {
+        // The delivery's own transaction ends first: its connection closes, and the server rolls
+        // back what the handler wrote, so the release below waits for nothing of it.
+        drop(tx);
+        let id = self.claimed.id::<DB>().clone();
+        #[cfg(feature = "testing")]
+        if let Some(connection) = in_process {
+            release_in_process(connection, book, slot, self.queue, id, unsettled);
+            return;
+        }
+        // Nothing async runs in `drop`: the release runs on the runtime the broker connected on,
+        // and `shutdown` waits for it. With that runtime gone the task never runs, and the row
+        // returns once its lease runs out.
+        book.release_dropped(slot, self.queue, id, unsettled);
+    }
+}
+
 impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, Mode> {
     fn drop(&mut self) {
         let Some(hold) = self.hold.take() else {
@@ -627,25 +671,17 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
                 drop(hold);
             }
             Hold::Lease { book, slot, tx } => {
-                // The delivery's own transaction ends first: its connection closes, and the server
-                // rolls back what the handler wrote, so the release below waits for nothing of it.
-                drop(tx);
-                let id = self.claimed.id::<DB>().clone();
-                #[cfg(feature = "testing")]
-                if let Some(connection) = in_process {
-                    release_in_process(connection, book, slot, self.queue, id);
-                    return;
-                }
-                // Nothing async runs in `drop`: the release runs on the runtime the broker
-                // connected on, and returns the row to the queue at once. With that runtime gone
-                // the task never runs, and the row returns once its lease runs out.
-                drop(book.runtime().spawn(release::<DB, Row>(
+                self.release_lease(
                     book,
                     slot,
-                    self.queue,
-                    id,
-                    Now::default(),
-                )));
+                    tx,
+                    Unsettled::Received,
+                    #[cfg(feature = "testing")]
+                    in_process,
+                );
+                // The release keeps the harness's books itself.
+                #[cfg(feature = "testing")]
+                return;
             }
         }
         #[cfg(feature = "testing")]

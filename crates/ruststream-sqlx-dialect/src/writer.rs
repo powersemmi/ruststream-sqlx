@@ -117,6 +117,11 @@ where
         self.ident(column).push(" = ").ident(column).push(" + 1")
     }
 
+    /// `"column" = "column" - 1`.
+    pub(crate) fn decrement(&mut self, column: &str) -> &mut Self {
+        self.ident(column).push(" = ").ident(column).push(" - 1")
+    }
+
     pub(crate) fn finish(self) -> Statement {
         Statement::new(self.sql, self.params)
     }

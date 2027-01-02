@@ -296,6 +296,10 @@ pub(in crate::inbox) mod tests {
                 Postgres.stamp(spec)
             }
 
+            fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+                Postgres.give_back(spec)
+            }
+
             fn claim_writes_lease(&self) -> bool {
                 self.writes_lease
             }

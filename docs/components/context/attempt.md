@@ -13,6 +13,7 @@ import TabItem from '@theme/TabItem';
 
 A `#[field(attempt)]` column counts the deliveries of a row, so it starts at 1, usually as the column's default.
 A retry counts the attempt in the row lock form; the claim counts it in the lease and advisory lock forms, so a crash with the row in work spends one too.
+A lease row that still waited for a worker when its subscription stopped gets it back ([Lease](../forms/lease.md)).
 Either way a delivery reports the attempt as it stood before its claim, and the first delivery reads 1 in every form.
 The field is an `i16`, `i32`, `i64`, `u16`, `u32` or `u64` ([`AttemptColumn`](api:ruststream_sqlx::AttemptColumn)), and a negative value reads as 0.
 A column of another type converts into the field through `#[sqlx(try_from = "..")]`, by hand through `.attempt_from::<T>(..)`.
