@@ -1,0 +1,19 @@
+error[E0277]: a batch takes no transaction: `.transactional()` serves single deliveries
+  --> tests/ui/transactional_batch_buffered.rs:32:18
+   |
+32 |                 .transactional()
+   |                  ^^^^^^^^^^^^^ this handler takes a batch
+   |
+   = help: the trait `ruststream_sqlx::inbox::transactional::SingleDeliveries<Sealed<HandleValue<ruststream::runtime::Batch<Task>, (), (), (), FnBody<record, for<'a, 'b, 'c, 'd> fn(BodyTag<record>, &'a [Task], &'b (), &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), Vec<ruststream::prelude::HandlerOutcome>>> {record::<_>}>, ruststream::runtime::Probed>>>` is not implemented for `ruststream::runtime::forms::Batch`
+   = note: remove `.transactional()`, or take the messages one by one
+   = help: the following other types implement trait `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`:
+             `OneByOne` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<()>`
+             `Publishing` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `PublishingOut` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `RawReply` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `RawReplyOut` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `RawSubscribing` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `Subscribing` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<Def>`
+             `UnbuiltDefinition` implements `ruststream_sqlx::inbox::transactional::SingleDeliveries<HandleValue<A, R, O, C, H, Doc>>`
+           and $N others
+   = note: required for `SubscriberBuilder<Sealed<HandleValue<ruststream::runtime::Batch<Task>, (), (), (), FnBody<record, for<'a, 'b, 'c, 'd> fn(BodyTag<record>, &'a [Task], &'b (), &'c mut ruststream::prelude::Context<'d, (), _>) -> impl Future<Output = Result<(), Vec<ruststream::prelude::HandlerOutcome>>> {record::<_>}>, ruststream::runtime::Probed>>, ruststream_sqlx::InboxQueue<Job>, (Open, Open, Open, Fixed)>` to implement `ruststream_sqlx::TransactionalStep`

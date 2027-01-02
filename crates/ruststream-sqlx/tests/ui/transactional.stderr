@@ -44,7 +44,8 @@ help: the trait `ruststream_sqlx::TransactionalStep` is implemented for `Subscri
    | |     for SubscriberBuilder<Def, InboxQueue<Row, Plain>, State, DefCodec>
    | | where
    | |     Def: Declared,
-   | |__________________^
+   | |     Def::Form: SingleDeliveries<Def>,
+   | |_____________________________________^
 note: required by a bound in `transactional`
   --> src/inbox/transactional.rs
    |
