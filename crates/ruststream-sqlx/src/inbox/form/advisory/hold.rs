@@ -8,7 +8,7 @@ use sqlx::Database;
 
 use super::session::Session;
 use super::{Borrower, LockBook, LockSlot, Slots, Standing};
-use crate::inbox::claims::InWork;
+use crate::inbox::claims::Releasing;
 
 /// Why a settlement found no session in its delivery's slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,14 +115,14 @@ impl<DB: Database> Drop for LockHold<DB> {
 }
 
 impl<DB: Database> LockHold<DB> {
-    /// Ends the hold of a delivery dropped unsettled, and drops `in_work` once the key is free:
+    /// Ends the hold of a delivery dropped unsettled, and drops `releasing` once the key is free:
     /// after the close, where the session closes.
-    pub(crate) fn end_after(self, in_work: Option<InWork>) {
-        self.end(in_work);
+    pub(crate) fn end_after(self, releasing: Option<Releasing>) {
+        self.end(releasing);
     }
 
     /// Frees the slot, once, and ends the session waiting in it.
-    fn end(&self, in_work: Option<InWork>) {
+    fn end(&self, releasing: Option<Releasing>) {
         let book = self.book;
         let mut slots = book.slots();
         let Slots { entries, free, .. } = &mut *slots;
@@ -155,7 +155,7 @@ impl<DB: Database> LockHold<DB> {
         // The unsettled drop. Nothing async runs here: a session that holds a lock in the database
         // closes on the broker's runtime, after an unlock that makes the lock go at once.
         match key {
-            Some(key) => book.end(session, Cow::Owned(key), in_work),
+            Some(key) => book.end(session, Cow::Owned(key), releasing),
             None => session.release(),
         }
     }

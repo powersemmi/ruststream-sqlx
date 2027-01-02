@@ -176,6 +176,9 @@ pub(crate) struct Settled {
     /// The settlements, shifted past [`WAITING`], which a stream sets while it waits: a settlement
     /// pays one atomic add, and a notify only when a stream waits.
     count: AtomicUsize,
+    /// The rows that came free after their deliveries were counted: those of deliveries dropped
+    /// unsettled, whose release ends later.
+    freed: AtomicUsize,
     wake: Notify,
 }
 
@@ -185,7 +188,14 @@ impl Settled {
         self.count.load(Ordering::Acquire) >> 1
     }
 
-    /// Waits until the count is past `seen`.
+    /// The settlements and the later releases so far: what may have freed a row. Both only grow,
+    /// so a change of either shows.
+    pub(crate) fn frees(&self) -> usize {
+        self.count()
+            .wrapping_add(self.freed.load(Ordering::Acquire))
+    }
+
+    /// Waits until [`frees`](Self::frees) is past `seen`.
     ///
     /// # Cancel safety
     ///
@@ -193,13 +203,23 @@ impl Settled {
     /// wait early, which then looks at the count again.
     pub(crate) async fn change(&self, seen: usize) {
         let _waiting = Waiting::mark(self);
-        while self.count() == seen {
+        while self.frees() == seen {
             self.wake.notified().await;
         }
     }
 
     fn settle(&self) {
         if self.count.fetch_add(2, Ordering::AcqRel) & WAITING != 0 {
+            self.wake.notify_one();
+        }
+    }
+
+    /// Notes that the row of a delivery counted before came free.
+    fn free(&self) {
+        self.freed.fetch_add(1, Ordering::AcqRel);
+        // A write of the count rather than a load: either it finds the mark of a stream that
+        // waits, or that stream's mark comes after it and the stream then reads the row freed.
+        if self.count.fetch_add(0, Ordering::AcqRel) & WAITING != 0 {
             self.wake.notify_one();
         }
     }
@@ -230,11 +250,28 @@ impl InWork {
     pub(crate) const fn new(settled: &'static Settled) -> Self {
         Self(settled)
     }
+
+    /// Counts a delivery dropped unsettled: its worker is free at once, and its row once the
+    /// returned value drops.
+    pub(crate) fn releasing(self) -> Releasing {
+        Releasing(self.0)
+    }
 }
 
 impl Drop for InWork {
     fn drop(&mut self) {
         self.0.settle();
+    }
+}
+
+/// The release of a delivery dropped unsettled, which left the deliveries in work already: dropped
+/// when its row is free, it ends the wait of a stream whose claim found the row held.
+#[derive(Debug)]
+pub(crate) struct Releasing(&'static Settled);
+
+impl Drop for Releasing {
+    fn drop(&mut self) {
+        self.0.free();
     }
 }
 
@@ -569,6 +606,23 @@ mod tests {
             .expect("the settlement wakes the waiter");
         // A count already past the one asked for ends the wait at once.
         settled.change(0).await;
+    }
+
+    #[tokio::test]
+    async fn a_dropped_delivery_frees_its_worker_first_and_its_row_once_released() {
+        let settled: &'static Settled = Box::leak(Box::default());
+        let releasing = InWork::new(settled).releasing();
+        assert_eq!(settled.count(), 1, "the worker is free at once");
+        // A claim that starts now finds the row held, and waits past what it saw.
+        let seen = settled.frees();
+        let mut wait = pin!(settled.change(seen));
+        assert!(futures::poll!(wait.as_mut()).is_pending());
+        drop(releasing);
+        assert!(
+            futures::poll!(wait.as_mut()).is_ready(),
+            "the release ends the wait"
+        );
+        assert_eq!(settled.count(), 1, "the delivery counts once");
     }
 
     #[test]

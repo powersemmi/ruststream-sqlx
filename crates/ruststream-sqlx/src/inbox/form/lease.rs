@@ -9,7 +9,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use crate::inbox::broker::Shared;
-use crate::inbox::claims::InWork;
+use crate::inbox::claims::Releasing;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{Events, Now, Settled, Settling};
 use crate::inbox::form::advisory::session::Closing;
@@ -130,12 +130,12 @@ impl<DB: QueueDatabase, Row: Events<DB>> LeaseBook<DB, Row> {
         queue: &'static Queue,
         id: Row::Id,
         unsettled: Unsettled,
-        in_work: Option<InWork>,
+        releasing: Option<Releasing>,
     ) {
         let counted = self.closing.count();
         drop(self.runtime.spawn(async move {
             let _counted = counted;
-            let _in_work = in_work;
+            let _releasing = releasing;
             release::<DB, Row>(self, slot, queue, id, Now::default(), unsettled).await;
         }));
     }

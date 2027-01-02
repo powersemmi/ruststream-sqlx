@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use tokio::task::Id;
 
 use crate::inbox::broker::Shared;
-use crate::inbox::claims::InWork;
+use crate::inbox::claims::Releasing;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{Events, Now, Prepared, Settling, Shape};
 use crate::inbox::queue::Queue;
@@ -1023,7 +1023,7 @@ impl<DB: Database> LockBook<DB> {
 
     /// Ends `session`, which may hold the lock on `key`: one that may hold it in the database
     /// closes after an unlock of the key; any other goes back to the pool, its process key freed.
-    fn end(&self, session: Session<DB>, key: Cow<'_, str>, in_work: Option<InWork>) {
+    fn end(&self, session: Session<DB>, key: Cow<'_, str>, releasing: Option<Releasing>) {
         if self.process() || !session.locked() {
             session.release();
             return;
@@ -1032,7 +1032,7 @@ impl<DB: Database> LockBook<DB> {
             unlock: self.unlock,
             cx: self.settling(),
             key: key.into_owned(),
-            in_work,
+            releasing,
         });
     }
 

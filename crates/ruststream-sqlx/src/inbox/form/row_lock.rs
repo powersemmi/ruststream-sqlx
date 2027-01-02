@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use crate::inbox::FormDialect;
 #[cfg(feature = "testing")]
 use crate::inbox::broker::Shared;
-use crate::inbox::claims::InWork;
+use crate::inbox::claims::Releasing;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::delivery::settle::{Step, run_step};
 use crate::inbox::engine::{Claimed, Claiming, Events, Savepoint, Settled, Settling};
@@ -173,7 +173,7 @@ impl<DB: QueueDatabase> BatchTx<DB> {
 
     /// Marks one delivery dropped unsettled: its row stays in the table, and the last delivery
     /// to finish still commits what the others wrote.
-    pub(crate) fn release(self: Arc<Self>, queue: &'static Queue, in_work: Option<InWork>) {
+    pub(crate) fn release(self: Arc<Self>, queue: &'static Queue, releasing: Option<Releasing>) {
         if self.open.fetch_sub(1, Ordering::AcqRel) != 1 {
             return;
         }
@@ -198,7 +198,7 @@ impl<DB: QueueDatabase> BatchTx<DB> {
             return;
         };
         runtime.spawn(async move {
-            let _in_work = in_work;
+            let _releasing = releasing;
             let ended = if commit {
                 tx.commit().await
             } else {

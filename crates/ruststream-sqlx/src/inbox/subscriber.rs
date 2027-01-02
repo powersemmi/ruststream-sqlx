@@ -607,7 +607,7 @@ where
             limit: self.flow.claim_limit(self.in_work()),
             sight: self.skew.sight(),
             seen: if self.queue.settlement_frees_rows() {
-                self.settled.count()
+                self.settled.frees()
             } else {
                 0
             },
@@ -660,9 +660,9 @@ where
                 if self.shared.is_closed() {
                     return None;
                 }
-                let in_work = self.in_work();
-                if self.flow.waits_for_a_settlement(0, in_work) {
-                    let seen = self.settled.count();
+                // Read before the deliveries in work, so a settlement in between ends the wait.
+                let seen = self.settled.frees();
+                if self.flow.waits_for_a_settlement(0, self.in_work()) {
                     tokio::select! {
                         () = self.settled.change(seen) => {}
                         () = self.shared.stopping.cancelled() => return None,

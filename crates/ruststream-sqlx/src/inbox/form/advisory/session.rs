@@ -14,7 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
 use super::{ProcessKey, ProcessLocks};
-use crate::inbox::claims::InWork;
+use crate::inbox::claims::Releasing;
 use crate::inbox::engine::Settling;
 #[cfg(feature = "testing")]
 use crate::inbox::testing::off_clock;
@@ -38,7 +38,7 @@ pub(crate) struct Unlocking<DB: Database> {
     pub(crate) unlock: Unlock<DB>,
     pub(crate) cx: Settling,
     pub(crate) key: String,
-    pub(crate) in_work: Option<InWork>,
+    pub(crate) releasing: Option<Releasing>,
 }
 
 /// A pool connection a delivery holds, which may hold an advisory lock and an open transaction.
@@ -307,10 +307,10 @@ impl Closing {
                     unlock,
                     cx,
                     key,
-                    in_work,
+                    releasing,
                 }) = unlocking
                 {
-                    freed = in_work;
+                    freed = releasing;
                     // A release that fails or finds no lock leaves the close to end the session.
                     let _ = unlock(&mut raw, cx, &key).await;
                 }
@@ -525,7 +525,7 @@ mod tests {
         tokio::time::pause();
         let started = Instant::now();
         session.release_unlocking(Unlocking {
-            in_work: None,
+            releasing: None,
             unlock: unanswered,
             cx: settling(),
             key: "jobs-1".to_owned(),
