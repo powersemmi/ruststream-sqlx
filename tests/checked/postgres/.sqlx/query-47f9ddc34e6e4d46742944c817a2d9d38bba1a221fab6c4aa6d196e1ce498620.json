@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE \"checked_ledger\" SET \"locked_until\" = NULL, \"attempt\" = \"attempt\" - 1 WHERE \"id\" = $1 AND \"locked_until\" = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "47f9ddc34e6e4d46742944c817a2d9d38bba1a221fab6c4aa6d196e1ce498620"
+}

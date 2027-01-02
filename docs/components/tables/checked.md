@@ -21,7 +21,7 @@ The subscription runs the statements it runs without `checked`, so a message cos
 
 Each statement meets sqlx's own rules: with both `chrono` and `time` on, `sqlx.toml` names the preferred crate for time columns ([sqlx's compile-time macros](https://docs.rs/sqlx/0.9/sqlx/macro.query.html)).
 
-The check covers every statement the struct determines: the claims, the guard of a [FIFO group](../subscriptions/fifo.md), the fetch after a claim of the service's own, the settlements, the dead letter of a group, the lease's extension and stamp, the advisory lock form's lock, unlock and take, and the generated insert.
+The check covers every statement the struct determines: the claims, the guard of a [FIFO group](../subscriptions/fifo.md), the fetch after a claim of the service's own, the settlements, the dead letter of a group, the lease's extension and stamp, the release of a leased row no handler received, the advisory lock form's lock, unlock and take, and the generated insert.
 The [startup check](../broker/startup.md) still runs, and still holds the move into a dead-letter table, which the mount names.
 In the [headers layout](../headers/inbox-headers.md) `checked` goes on the headers struct, and the message reads its rows in a [`Fetch`](../headers/fetch.md) of its own, checked with `sqlx::query!`.
 
