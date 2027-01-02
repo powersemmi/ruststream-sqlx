@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO \"checked_parcels\" (\"locked_until\", \"payload\") VALUES ($1, $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "94e50e0393ded2384fa3301877cfed4379e823a1b49a34ff21e5524296cfdb30"
+}

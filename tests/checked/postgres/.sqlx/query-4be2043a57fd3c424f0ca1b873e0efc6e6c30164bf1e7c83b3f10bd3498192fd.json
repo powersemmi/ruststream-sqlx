@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE \"checked_parcels\" SET \"locked_until\" = $1 WHERE \"id\" = $2 AND \"locked_until\" = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4be2043a57fd3c424f0ca1b873e0efc6e6c30164bf1e7c83b3f10bd3498192fd"
+}

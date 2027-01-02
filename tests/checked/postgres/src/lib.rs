@@ -1,4 +1,4 @@
-//! Queue tables on Postgres described by checked structs, one per form and a headers struct.
+//! Queue tables on Postgres described by checked structs, one per form, a lease table with a retry of its own and a headers struct.
 //! `cargo sqlx prepare` captures the statements the derive generates for them in `.sqlx`, which
 //! `just sqlx-prepare` regenerates against the stand and checks.
 
@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use ruststream_sqlx::prelude::*;
-use ruststream_sqlx::{DatabaseClock, Fetch};
+use ruststream_sqlx::{DatabaseClock, Fetch, Retry};
 use sqlx::{Error, FromRow, PgConnection, Postgres};
 
 /// The email of the crate overview's example, whose statements its doctest reads from this
@@ -96,6 +96,36 @@ pub struct Entry {
     /// The message.
     #[field(payload)]
     pub payload: Vec<u8>,
+}
+
+/// A parcel claimed by lease, which its own `retry` releases with the attempt kept.
+#[derive(Debug, Inbox, FromRow)]
+#[inbox(table = "checked_parcels", custom(retry), checked, db = postgres)]
+pub struct Parcel {
+    /// The row's id.
+    #[field(id, generated)]
+    pub id: i64,
+    /// How many times the parcel was claimed.
+    #[field(attempt, generated)]
+    pub attempt: i16,
+    /// Until when the parcel's delivery holds it.
+    #[field(locked_until)]
+    pub locked_until: Option<DateTime<Utc>>,
+    /// The message.
+    #[field(payload)]
+    pub payload: Vec<u8>,
+}
+
+impl Retry<Postgres> for Parcel {
+    async fn retry(conn: &mut PgConnection, id: &i64) -> Result<(), Error> {
+        sqlx::query!(
+            "UPDATE checked_parcels SET locked_until = NULL WHERE id = $1",
+            id
+        )
+        .execute(conn)
+        .await
+        .map(drop)
+    }
 }
 
 /// A webhook held by an advisory lock on its endpoint.

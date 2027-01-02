@@ -46,20 +46,25 @@ brokers-up:
 brokers-down:
     docker compose -f docker-compose.test.yml down -v
 
-# Runs the suites against the compose stand's Postgres, MySQL and MariaDB. RUSTSTREAM_REQUIRE_LIVE
-# turns a skipped live test into a failure, so a stand the suites never reached is reported instead
-# of passing. RUSTSTREAM_SQLX_OUTBOX turns the outbox on in this test build; `just test` runs with
-# it off, the way a service's own tests run.
+# Runs the suites against the compose stand's Postgres, MySQL and MariaDB, then the startup tests
+# of the checked fixtures, which hold the statements the broker prepares to the ones the derive
+# checks. RUSTSTREAM_REQUIRE_LIVE turns a skipped live test into a failure, so a stand the suites
+# never reached is reported instead of passing. RUSTSTREAM_SQLX_OUTBOX turns the outbox on in the
+# suites' build; `just test` runs with it off, the way a service's own tests run. Both parts run,
+# and either failing fails the recipe.
 test-brokers: brokers-up
     #!/usr/bin/env bash
     set -euo pipefail
     trap 'just brokers-down' EXIT
-    POSTGRES_TEST_URL=postgres://ruststream:ruststream@127.0.0.1:55432/ruststream \
-    MYSQL_TEST_URL=mysql://root:ruststream@127.0.0.1:53306 \
-    MARIADB_TEST_URL=mysql://root:ruststream@127.0.0.1:53307 \
-    RUSTSTREAM_REQUIRE_LIVE=1 \
-    RUSTSTREAM_SQLX_OUTBOX=on \
-        cargo test -p ruststream-sqlx --all-features --no-fail-fast --tests
+    export POSTGRES_TEST_URL=postgres://ruststream:ruststream@127.0.0.1:55432/ruststream \
+        MYSQL_TEST_URL=mysql://root:ruststream@127.0.0.1:53306 \
+        RUSTSTREAM_REQUIRE_LIVE=1
+    status=0
+    MARIADB_TEST_URL=mysql://root:ruststream@127.0.0.1:53307 RUSTSTREAM_SQLX_OUTBOX=on \
+        cargo test -p ruststream-sqlx --all-features --no-fail-fast --tests || status=1
+    cargo test -p ruststream-sqlx-checked-postgres -p ruststream-sqlx-checked-mysql \
+        --test startup --no-fail-fast || status=1
+    exit "$status"
 
 # The three published crates packaged and verified together, as the release publishes them:
 # the dialect, then the macros, then the crate. Nothing is uploaded.

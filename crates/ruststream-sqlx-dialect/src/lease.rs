@@ -7,6 +7,9 @@ use crate::statement::{ClaimShape, Statement, StatementError};
 /// The lease form of a dialect: the claim that writes a lease into each row it takes, the
 /// extension of a lease in work, and the stamp that leases a row a claim only selected.
 ///
+/// A dialect may also build [`give_back`](Self::give_back), the release that takes back the attempt
+/// of a row no handler received.
+///
 /// A table with a `#[field(locked_until)]` field takes its rows this way. A claim writes the
 /// lease's expiry ([`Param::Lease`](crate::Param::Lease)) into each row it takes, counts the
 /// attempt and commits, so the handler runs outside any transaction. It skips every row whose

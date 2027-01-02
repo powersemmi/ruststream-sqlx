@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM \"checked_parcels\" WHERE \"id\" = $1 AND \"locked_until\" = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83238e73e7e4d9d897883ade313eb9bd4ce577a9143afc493fc010a749e92782"
+}

@@ -38,6 +38,14 @@ CREATE TABLE checked_ledger (
     payload      BYTEA NOT NULL
 );
 
+-- Parcels claimed by lease and released by the service's own retry.
+CREATE TABLE checked_parcels (
+    id           BIGSERIAL PRIMARY KEY,
+    attempt      SMALLINT NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    payload      BYTEA NOT NULL
+);
+
 -- Webhooks held by an advisory lock on their endpoint.
 CREATE TABLE checked_webhooks (
     id       BIGSERIAL PRIMARY KEY,
