@@ -8,6 +8,7 @@ use sqlx::Database;
 
 use super::session::Session;
 use super::{Borrower, LockBook, LockSlot, Slots, Standing};
+use crate::inbox::claims::InWork;
 
 /// Why a settlement found no session in its delivery's slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +110,19 @@ impl<DB: Database> LockHold<DB> {
 
 impl<DB: Database> Drop for LockHold<DB> {
     fn drop(&mut self) {
+        self.end(None);
+    }
+}
+
+impl<DB: Database> LockHold<DB> {
+    /// Ends the hold of a delivery dropped unsettled, and drops `in_work` once the key is free:
+    /// after the close, where the session closes.
+    pub(crate) fn end_after(self, in_work: Option<InWork>) {
+        self.end(in_work);
+    }
+
+    /// Frees the slot, once, and ends the session waiting in it.
+    fn end(&self, in_work: Option<InWork>) {
         let book = self.book;
         let mut slots = book.slots();
         let Slots { entries, free, .. } = &mut *slots;
@@ -141,7 +155,7 @@ impl<DB: Database> Drop for LockHold<DB> {
         // The unsettled drop. Nothing async runs here: a session that holds a lock in the database
         // closes on the broker's runtime, after an unlock that makes the lock go at once.
         match key {
-            Some(key) => book.end(session, Cow::Owned(key)),
+            Some(key) => book.end(session, Cow::Owned(key), in_work),
             None => session.release(),
         }
     }
@@ -234,7 +248,7 @@ impl<'k, DB: Database> Locked<'k, DB> {
 impl<DB: Database> Drop for Locked<'_, DB> {
     fn drop(&mut self) {
         if let Some(session) = self.session.take() {
-            self.book.end(session, mem::take(&mut self.key));
+            self.book.end(session, mem::take(&mut self.key), None);
         }
     }
 }

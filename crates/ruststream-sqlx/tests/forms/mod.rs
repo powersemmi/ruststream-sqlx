@@ -16,6 +16,7 @@ mod claims;
 mod concurrency;
 mod cut_claim;
 mod fifo;
+mod group_wake;
 mod groups;
 mod lease;
 mod shutdown;

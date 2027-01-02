@@ -37,9 +37,13 @@ pub use open::Queue;
 pub(crate) use open::{Registration, open};
 
 impl Queue {
-    /// Whether rows of the table may share a lock key: an advisory key that leaves out the id
-    /// column.
-    pub(crate) const fn shares_keys(&self) -> bool {
+    /// Whether a settlement may free a row a claim passed over, so it ends the subscription's
+    /// wait: the table keeps its groups in order, or its advisory key leaves out the id column, so
+    /// rows may share a lock key.
+    pub(crate) const fn settlement_frees_rows(&self) -> bool {
+        if self.spec.is_fifo() {
+            return true;
+        }
         let Form::Advisory(mut parts) = self.spec.form() else {
             return false;
         };
@@ -544,15 +548,22 @@ mod tests {
     }
 
     #[test]
+    fn a_table_in_order_frees_rows_as_its_deliveries_settle() {
+        let mut fifo = queue(Form::RowLock);
+        fifo.spec = fifo.spec.fifo_group(Column::new("account"));
+        assert!(fifo.settlement_frees_rows());
+    }
+
+    #[test]
     fn rows_share_a_key_that_leaves_out_the_id() {
         const BY_TENANT: &[KeyPart<'static>] =
             &[KeyPart::Literal("jobs-"), KeyPart::Column("tenant")];
         const BY_ID: &[KeyPart<'static>] = &[KeyPart::Column("tenant"), KeyPart::Column("id")];
         // A column whose name only starts like the id's is not the id.
         const BY_ID_OF_ANOTHER: &[KeyPart<'static>] = &[KeyPart::Column("id_of_tenant")];
-        assert!(queue(Form::Advisory(BY_TENANT)).shares_keys());
-        assert!(queue(Form::Advisory(BY_ID_OF_ANOTHER)).shares_keys());
-        assert!(!queue(Form::Advisory(BY_ID)).shares_keys());
-        assert!(!queue(Form::RowLock).shares_keys());
+        assert!(queue(Form::Advisory(BY_TENANT)).settlement_frees_rows());
+        assert!(queue(Form::Advisory(BY_ID_OF_ANOTHER)).settlement_frees_rows());
+        assert!(!queue(Form::Advisory(BY_ID)).settlement_frees_rows());
+        assert!(!queue(Form::RowLock).settlement_frees_rows());
     }
 }

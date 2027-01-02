@@ -58,15 +58,16 @@ const CLAIM_RETRY: Duration = Duration::from_secs(1);
 /// that run at once could break, and where a lease claim stamps its rows in a transaction, as on
 /// MySQL and MariaDB. On SQLite a lease claim takes a row for every worker the subscription has
 /// seen, and the rows past the free workers wait in the subscription for the next free worker.
-/// After a claim that filled its limit the next one runs at once;
-/// after one that found fewer rows it waits the poll interval, or until a publisher of the same
-/// broker writes a row of its table and group (a row the service writes through its own SQL or a
-/// handler's transaction waits for the interval). A write that lands while the subscription
-/// claims ends its next wait at once. In the advisory lock form a claim that took nothing and lost
-/// a row to another claim is followed by another at once, up to eight in a row, and where rows
-/// share a lock key (an advisory key that leaves out the id) a settlement of a single delivery ends
-/// the wait too. A failed claim reaches the stream as an error item and the next claim waits one
-/// second. After `shutdown` the stream ends.
+/// After a claim that filled its limit the next one runs at once; after one that found fewer rows
+/// it waits the poll interval, or until a publisher of the same broker writes a row of its table
+/// and group (a row the service writes through its own SQL or a handler's transaction waits for the
+/// interval). A write that lands while the subscription claims ends its next wait at once. In the
+/// advisory lock form a claim that took nothing and lost a row to another claim is followed by
+/// another at once, up to eight in a row. Where a settlement may free a row (a table whose groups
+/// keep their order, or an advisory key that leaves out the id), a settlement of a delivery of the
+/// subscription ends the wait too; a settlement by another process is found at the poll interval. A
+/// failed claim reaches the stream as an error item and the next claim waits one second. After
+/// `shutdown` the stream ends.
 ///
 /// In the row lock form a message in work holds one connection, and a batch one for all its
 /// messages. A batch's settlements take effect together, when the last of its deliveries
@@ -107,7 +108,7 @@ const CLAIM_RETRY: Duration = Duration::from_secs(1);
 /// it included. The claim first takes the group in its transaction with the guard its dialect
 /// builds, so subscriptions to one group on separate brokers keep the order too. A batch of such a
 /// table holds one row, and a handler mounted with `workers(n)` handles the group's rows one after
-/// another.
+/// another, each claimed as the one before it settles.
 ///
 /// # Examples
 ///
@@ -240,7 +241,8 @@ pub struct InboxSubscriber<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wait {
     /// The poll interval, or a publish of the connection into the subscription's group, or less
-    /// where a woken claim owes a look sooner. Where rows share a lock key, also a settlement.
+    /// where a woken claim owes a look sooner. Where a settlement may free a row, also a
+    /// settlement.
     Interval,
     /// A second after a failed claim, whatever is published meanwhile: a persistent failure
     /// cannot spin the loop at the rate of the publishes.
@@ -299,6 +301,8 @@ pub(crate) struct ClaimBuffers<DB: QueueDatabase, Row: Events<DB>> {
     /// What only the advisory lock form keeps, made at its first claim: a subscription in another
     /// form carries the pointer alone.
     advised: Option<Box<Advised<DB, Row>>>,
+    /// The settlements counted when the claim started, where a settlement may free a row.
+    seen: usize,
     /// In the lease form's transactional mode, the transaction of each row's delivery, opened once
     /// the claim committed its leases; empty otherwise. Wrapped because a connection is not
     /// `Sync`, and only the subscriber's own `&mut` reaches it.
@@ -313,6 +317,7 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for ClaimBuffers<DB, Row> {
             rows: Vec::new(),
             ids: Row::Ids::default(),
             advised: None,
+            seen: 0,
             transactions: SyncWrapper::new(Vec::new()),
             sight: Sight::default(),
         }
@@ -335,18 +340,6 @@ impl<DB: QueueDatabase, Row: Events<DB>> ClaimBuffers<DB, Row> {
     /// Whether the claim lost a candidate to another claim.
     fn lost(&self) -> bool {
         self.advised.as_deref().is_some_and(|advised| advised.lost)
-    }
-
-    /// Notes the settlements counted when the claim started.
-    fn started_at(&mut self, seen: usize) {
-        if let Some(advised) = self.advised.as_deref_mut() {
-            advised.seen = seen;
-        }
-    }
-
-    /// The settlements counted when a single claim started, where rows share a lock key.
-    fn seen(&self) -> usize {
-        self.advised.as_deref().map_or(0, |advised| advised.seen)
     }
 }
 
@@ -423,8 +416,6 @@ where
         Make: Fn(ClaimOne<DB, Row>, ClaimBuffers<DB, Row>) -> Fut,
         Fut: Future<Output = OneClaimed<DB, Row>>,
     {
-        // A single stream of the subscription may have left its count, long past by now.
-        self.skew.settled_past = None;
         loop {
             match self.wait.take() {
                 Some(Wait::Interval) => match self.idle().await? {
@@ -452,12 +443,18 @@ where
                 Ok((taken, 0)) => {
                     self.end_empty(taken).await;
                     if !self.flow.claims_again(self.claimed.lost()) {
-                        self.wait = Some(Wait::Interval);
+                        self.wait_for_the_interval(self.claimed.seen);
                     }
                 }
                 Ok((taken, count)) => {
                     self.flow.took();
-                    self.wait = (count < limit).then_some(Wait::Interval);
+                    if count < limit {
+                        self.wait_for_the_interval(self.claimed.seen);
+                    }
+                    // A batch's deliveries count in work, so their settlements are counted.
+                    if self.queue.settlement_frees_rows() {
+                        self.made = self.made.wrapping_add(count);
+                    }
                     return Some(Ok((taken, count)));
                 }
                 Err(error) => {
@@ -467,6 +464,18 @@ where
                 }
             }
         }
+    }
+
+    /// Makes the next claim wait: for the interval or a publish, and, where a settlement may free
+    /// a row, for a settlement past `seen`, the count when the last claim started.
+    fn wait_for_the_interval(&mut self, seen: usize) {
+        self.skew.settled_past = self.queue.settlement_frees_rows().then_some(seen);
+        self.wait = Some(Wait::Interval);
+    }
+
+    /// The count a delivery of a batch settles in, where a settlement may free a row.
+    pub(super) fn batch_work(&self) -> Option<&'static Settled> {
+        self.queue.settlement_frees_rows().then_some(self.settled)
     }
 
     async fn claim_once<Make, Fut>(
@@ -597,7 +606,7 @@ where
             beside: running,
             limit: self.flow.claim_limit(self.in_work()),
             sight: self.skew.sight(),
-            seen: if self.queue.shares_keys() {
+            seen: if self.queue.settlement_frees_rows() {
                 self.settled.count()
             } else {
                 0
@@ -675,7 +684,7 @@ where
             };
             match claimed {
                 Ok(taken) if buffers.rows.is_empty() => {
-                    let (lost, seen) = (buffers.lost(), buffers.seen());
+                    let (lost, seen) = (buffers.lost(), buffers.seen);
                     self.end_empty(taken).await;
                     self.skew.saw(buffers.sight);
                     claims.put_back(buffers);
@@ -683,8 +692,7 @@ where
                     if claims.running() > 0 {
                         self.flow.ended_beside(lost);
                     } else if !self.flow.claims_again(lost) {
-                        self.skew.settled_past = self.queue.shares_keys().then_some(seen);
-                        self.wait = Some(Wait::Interval);
+                        self.wait_for_the_interval(seen);
                     }
                 }
                 Ok(taken) => {
@@ -841,7 +849,7 @@ pub(crate) struct ClaimOne<DB: QueueDatabase, Row: Events<DB>> {
     limit: usize,
     /// Whether the claim reads the "now" it binds.
     sight: Sight,
-    /// The settlements counted as the claim starts, where rows share a lock key.
+    /// The settlements counted as the claim starts, where a settlement may free a row.
     seen: usize,
     /// The connection, where it runs in process.
     #[cfg(feature = "testing")]
@@ -886,7 +894,7 @@ where
                 .harness
                 .claimed(QueueAt::read(queue), buffers.rows.len());
         }
-        buffers.started_at(seen);
+        buffers.seen = seen;
         return (claimed, buffers);
     }
     let claimed = claim_rows(
@@ -899,7 +907,7 @@ where
         &mut buffers,
     )
     .await;
-    buffers.started_at(seen);
+    buffers.seen = seen;
     (claimed, buffers)
 }
 

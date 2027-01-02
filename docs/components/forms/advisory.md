@@ -20,8 +20,8 @@ It locks each key on a connection of its own, without waiting, and passes over a
 Then it takes the row while the row is still claimable: the take counts the attempt and reads the row, and it commits, so a crash spends an attempt.
 The connection that holds the delivery keeps the lock, and no transaction stays open while the handler runs.
 A settlement runs its statement on that connection, where it commits on its own; then the lock is released and the connection goes back to the pool.
-Under a handler of single messages, a settlement brings the next row of its group at once.
-A batch subscription, and a key held by another instance, wait for the poll interval.
+A settlement brings the next row of its group at once.
+A key held by another instance waits for the poll interval.
 [`retry()`](../settlement/index.md) runs no statement: the claim counted the attempt, and the release returns the row.
 A delivery dropped unsettled releases its lock and closes its connection within five seconds, and its row returns.
 `shutdown` releases the lock of every delivery in work and waits for the settlements in flight ([Shutdown](../broker/shutdown.md)).

@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
 use super::{ProcessKey, ProcessLocks};
+use crate::inbox::claims::InWork;
 use crate::inbox::engine::Settling;
 #[cfg(feature = "testing")]
 use crate::inbox::testing::off_clock;
@@ -31,11 +32,13 @@ pub(crate) type Unlock<DB> = for<'a> fn(
 ) -> BoxFuture<'a, Result<bool, Error>>;
 
 /// The release of the lock a session holds, run before the session closes: the row's unlock, the
-/// settlement it runs in, and the key.
+/// settlement it runs in, the key, and the count of a delivery dropped unsettled, which drops once
+/// the session closed.
 pub(crate) struct Unlocking<DB: Database> {
     pub(crate) unlock: Unlock<DB>,
     pub(crate) cx: Settling,
     pub(crate) key: String,
+    pub(crate) in_work: Option<InWork>,
 }
 
 /// A pool connection a delivery holds, which may hold an advisory lock and an open transaction.
@@ -299,11 +302,21 @@ impl Closing {
             // Why a timeout: a session that ended while a statement was in flight may never
             // answer another one (sqlx-mysql reads a queued statement's reply as the cut one's).
             let closed = async move {
-                if let Some(Unlocking { unlock, cx, key }) = unlocking {
+                let mut freed = None;
+                if let Some(Unlocking {
+                    unlock,
+                    cx,
+                    key,
+                    in_work,
+                }) = unlocking
+                {
+                    freed = in_work;
                     // A release that fails or finds no lock leaves the close to end the session.
                     let _ = unlock(&mut raw, cx, &key).await;
                 }
-                raw.close().await
+                let closed = raw.close().await;
+                drop(freed);
+                closed
             };
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, closed).await;
         };
@@ -512,6 +525,7 @@ mod tests {
         tokio::time::pause();
         let started = Instant::now();
         session.release_unlocking(Unlocking {
+            in_work: None,
             unlock: unanswered,
             cx: settling(),
             key: "jobs-1".to_owned(),

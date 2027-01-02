@@ -14,7 +14,7 @@ use ruststream::{BatchSlot, BatchStream, CarriesBatch};
 
 #[cfg(feature = "testing")]
 use super::broker::Shared;
-use super::claims::Claims as Flights;
+use super::claims::{Claims as Flights, Settled};
 use super::database::QueueDatabase;
 use super::delivery::{Hold, InboxDelivery};
 use super::engine::{Claimed, Events};
@@ -195,10 +195,15 @@ where
             taken,
             count,
         } = claim;
-        let (queue, pool) = (subscriber.queue(), subscriber.pool());
+        let (queue, pool, work) = (
+            subscriber.queue(),
+            subscriber.pool(),
+            subscriber.batch_work(),
+        );
         #[cfg(feature = "testing")]
         let shared = Arc::clone(&subscriber.shared);
         let on = |delivery: InboxDelivery<DB, Row>| {
+            let delivery = delivery.counted_in(work);
             #[cfg(feature = "testing")]
             let delivery = delivery.on(&shared);
             delivery
@@ -334,6 +339,8 @@ where
 struct Origin<DB: QueueDatabase> {
     queue: &'static Queue,
     pool: &'static ServicePool<DB>,
+    /// Where its deliveries count their settlements, where a settlement may free a row.
+    work: Option<&'static Settled>,
     /// The connection the batch was claimed on: a delivery claimed in process keeps the harness's
     /// books.
     #[cfg(feature = "testing")]
@@ -386,7 +393,11 @@ where
             taken,
             count,
         } = claim;
-        let (queue, pool) = (subscriber.queue(), subscriber.pool());
+        let (queue, pool, work) = (
+            subscriber.queue(),
+            subscriber.pool(),
+            subscriber.batch_work(),
+        );
         // The connection the batch was claimed on keeps the harness's books in process.
         #[cfg(feature = "testing")]
         let shared = &self
@@ -394,12 +405,14 @@ where
             .get_or_insert_with(|| Origin {
                 queue,
                 pool,
+                work,
                 shared: Arc::clone(&subscriber.shared),
             })
             .shared;
         #[cfg(not(feature = "testing"))]
-        self.from.get_or_insert(Origin { queue, pool });
+        self.from.get_or_insert(Origin { queue, pool, work });
         let on = |delivery: InboxDelivery<DB, Row>| {
+            let delivery = delivery.counted_in(work);
             #[cfg(feature = "testing")]
             let delivery = delivery.on(shared);
             delivery
@@ -562,7 +575,8 @@ where
         // The batch filled one claim per row, so a row is here whenever its claim is.
         let row = self.rows.next()?;
         let headers = self.headers.next().unwrap_or_default();
-        let delivery = InboxDelivery::of_batch(row, headers, hold, from.queue, from.pool);
+        let delivery = InboxDelivery::of_batch(row, headers, hold, from.queue, from.pool)
+            .counted_in(from.work);
         #[cfg(feature = "testing")]
         let delivery = delivery.on(&from.shared);
         Some(delivery)

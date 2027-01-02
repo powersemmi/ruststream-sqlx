@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 
 #[cfg(feature = "testing")]
 use super::broker::Shared;
-use super::claims::InWork;
+use super::claims::{InWork, Settled};
 use super::database::QueueDatabase;
 use super::engine::{Claimed, Events};
 use super::form::advisory::LockHold;
@@ -247,7 +247,7 @@ pub struct InboxDelivery<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
     #[cfg(feature = "testing")]
     in_process: Option<Arc<Shared<DB>>>,
     /// Counts the delivery settled in its subscription's books when it drops; a delivery of a
-    /// batch counts nothing.
+    /// batch counts where a settlement may free a row, and nothing otherwise.
     in_work: Option<InWork>,
     _mode: PhantomData<fn() -> Mode>,
 }
@@ -436,6 +436,14 @@ where
         self
     }
 
+    /// The delivery of a batch, counted in `settled` where its subscription counts them.
+    pub(crate) fn counted_in(self, settled: Option<&'static Settled>) -> Self {
+        match settled {
+            Some(settled) => self.counted(InWork::new(settled)),
+            None => self,
+        }
+    }
+
     /// The delivery of `connection`, which keeps it when the connection runs in process.
     #[cfg(feature = "testing")]
     pub(crate) fn on(mut self, connection: &Arc<Shared<DB>>) -> Self {
@@ -599,6 +607,7 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> InboxDelivery<DB, Row, Mode> {
                 Unsettled::Unseen,
                 #[cfg(feature = "testing")]
                 in_process,
+                None,
             );
         }
     }
@@ -611,6 +620,7 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> InboxDelivery<DB, Row, Mode> {
         tx: Option<TxHold<DB>>,
         unsettled: Unsettled,
         #[cfg(feature = "testing")] in_process: Option<Arc<Shared<DB>>>,
+        in_work: Option<InWork>,
     ) {
         // The delivery's own transaction ends first: its connection closes, and the server rolls
         // back what the handler wrote, so the release below waits for nothing of it.
@@ -618,13 +628,13 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> InboxDelivery<DB, Row, Mode> {
         let id = self.claimed.id::<DB>().clone();
         #[cfg(feature = "testing")]
         if let Some(connection) = in_process {
-            release_in_process(connection, book, slot, self.queue, id, unsettled);
+            release_in_process(connection, book, slot, self.queue, id, unsettled, in_work);
             return;
         }
         // Nothing async runs in `drop`: the release runs on the runtime the broker connected on,
         // and `shutdown` waits for it. With that runtime gone the task never runs, and the row
         // returns once its lease runs out.
-        book.release_dropped(slot, self.queue, id, unsettled);
+        book.release_dropped(slot, self.queue, id, unsettled, in_work);
     }
 }
 
@@ -635,12 +645,18 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
         };
         #[cfg(feature = "testing")]
         let in_process = self.in_process.take();
+        // Counted once the row is free: a claim the count wakes before then finds its group held,
+        // and no other wake follows. Where the release runs in a task, the task takes the count.
+        let in_work = self.in_work.take();
         match hold {
             // In process the rollback runs off a paused clock too.
             #[cfg(feature = "testing")]
             Hold::Own(tx) if in_process.is_some() => {
                 if let Ok(runtime) = Handle::try_current() {
-                    drop(runtime.spawn(off_clock(tx.into_inner().rollback())));
+                    drop(runtime.spawn(off_clock(async move {
+                        let _in_work = in_work;
+                        tx.into_inner().rollback().await
+                    })));
                 }
             }
             // An unsettled delivery's transaction rolls back on the runtime, which returns the
@@ -648,10 +664,13 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
             // connection closes, and the server rolls it back.
             Hold::Own(tx) => {
                 if let Ok(runtime) = Handle::try_current() {
-                    drop(runtime.spawn(tx.into_inner().rollback()));
+                    drop(runtime.spawn(async move {
+                        let _in_work = in_work;
+                        tx.into_inner().rollback().await
+                    }));
                 }
             }
-            Hold::Batch(batch) => batch.release(self.queue),
+            Hold::Batch(batch) => batch.release(self.queue, in_work),
             // Nothing async runs in `drop`: the transaction ends as its hold drops, its connection
             // closed rather than rolled back, as the handler may have left a statement midway on
             // it; the server rolls the transaction back and the row returns at once.
@@ -662,13 +681,13 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
                     // The row comes back once its session ends; it is counted first, so a claim
                     // that takes it at once finds it counted.
                     connection.harness.expect(QueueAt::read(self.queue));
-                    drop(hold);
+                    hold.end_after(in_work);
                     connection.harness.released();
                     return;
                 }
                 // Nothing async runs in `drop`: the session closes on the runtime the broker
                 // connected on, after releasing the lock, and the row returns at once.
-                drop(hold);
+                hold.end_after(in_work);
             }
             Hold::Lease { book, slot, tx } => {
                 self.release_lease(
@@ -678,6 +697,7 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
                     Unsettled::Received,
                     #[cfg(feature = "testing")]
                     in_process,
+                    in_work,
                 );
                 // The release keeps the harness's books itself.
                 #[cfg(feature = "testing")]

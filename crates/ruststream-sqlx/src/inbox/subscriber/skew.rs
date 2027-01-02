@@ -64,7 +64,7 @@ pub(super) struct Skew {
     /// here, off the subscription's futures.
     slept_before: Duration,
     /// The settlements counted when the claim being waited after started: one past it ends the
-    /// wait. `None` where no rows share a lock key, and after a batch claim.
+    /// wait. `None` where no settlement frees a row.
     pub(super) settled_past: Option<usize>,
     /// The database's lead as last asked, and when; `None` inside for a database that is not
     /// ahead, or a question that failed.
@@ -113,7 +113,7 @@ where
     Mode: InboxMode,
 {
     /// Waits, after a claim that left room, for a wake, the poll, the time a woken claim owes, or,
-    /// where rows share a lock key, a settlement.
+    /// where a settlement may free a row, a settlement.
     /// `None` once the broker is shut down.
     ///
     /// # Errors

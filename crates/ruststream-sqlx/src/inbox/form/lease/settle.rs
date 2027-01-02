@@ -14,6 +14,8 @@ use super::{LeaseBook, Slot};
 use crate::home;
 #[cfg(feature = "testing")]
 use crate::inbox::broker::Shared;
+#[cfg(feature = "testing")]
+use crate::inbox::claims::InWork;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::delivery::settle::{Step, run_step};
 use crate::inbox::engine::{self, Events, Now, Settled, Settling};
@@ -161,6 +163,7 @@ pub(crate) fn release_in_process<DB, Row>(
     queue: &'static Queue,
     id: Row::Id,
     unsettled: Unsettled,
+    in_work: Option<InWork>,
 ) where
     DB: QueueDatabase,
     Row: Events<DB>,
@@ -173,6 +176,7 @@ pub(crate) fn release_in_process<DB, Row>(
     let counted = book.closing().count();
     drop(book.runtime().spawn(async move {
         let _counted = counted;
+        let _in_work = in_work;
         let now = connection.harness.now();
         let released = off_clock(release::<DB, Row>(book, slot, queue, id, now, unsettled))
             .await
