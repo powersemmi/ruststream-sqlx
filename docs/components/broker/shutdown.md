@@ -18,6 +18,9 @@ In the lease form, whose claim commits the leases it writes, shutdown waits for 
 In the other forms shutdown waits until the server has ended it and rolled its transaction back, so the stopped service holds no lock on the table.
 It also waits for the releases of [lease](../forms/lease.md) deliveries dropped unsettled, five seconds at most for each.
 A release that fails or runs out of time is logged as a warning, and its row returns when its lease runs out.
+So a lease stop takes at most the runtime's shutdown timeout for the handlers, then up to about ten seconds for the broker: five for a claim cut short and five for giving its rows back.
+Set `terminationGracePeriodSeconds` above that.
+With `listen_notify`, the stop also waits for the server to answer the listening connection, and that wait has no limit of its own.
 A delivery in work in the [lease form](../forms/lease.md) keeps its lease, which runs out unless the delivery settles first; its row then returns to the queue.
 In the [advisory lock form](../forms/advisory.md) the broker releases the lock of every delivery in work and waits for the settlements in flight, so no lock of the broker is left.
 
