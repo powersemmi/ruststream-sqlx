@@ -17,6 +17,7 @@ mod own_lock;
 mod sessions;
 mod settle;
 mod shutdown;
+mod workers;
 
 use std::future::{Future, ready};
 use std::time::Duration;

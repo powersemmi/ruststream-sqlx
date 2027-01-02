@@ -20,6 +20,11 @@ pub(crate) struct Advised<DB: QueueDatabase, Row: Events<DB>> {
     /// The candidates whose key the last claim is done with, taken or refused, by their place
     /// among the candidates.
     pub(crate) passed: Vec<usize>,
+    /// Whether the last claim lost a candidate to another claim: its row was gone by the take, or
+    /// its key was locked since the select, which leaves out the keys held then.
+    pub(crate) lost: bool,
+    /// The subscription's settlements counted when a single claim started.
+    pub(crate) seen: usize,
 }
 
 impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
@@ -28,6 +33,8 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
             holds: Vec::new(),
             candidates: Candidates::default(),
             passed: Vec::new(),
+            lost: false,
+            seen: 0,
         }
     }
 }
@@ -72,14 +79,10 @@ where
         queue: cx.queue,
         now: cx.now,
     };
-    let Advised {
-        holds,
-        candidates,
-        passed,
-    } = advised;
+    // Reached by field from here on, so the claim's future holds one pointer to it.
     let mut taking = Taking {
         rows,
-        holds,
+        holds: &mut advised.holds,
         done: false,
     };
     let mut session = Session::acquire(pool, book.closing())
@@ -89,18 +92,20 @@ where
     // the session drains, so `shutdown` waits for it.
     sight.look::<DB, Row>(cx.queue, cx.now);
     session.set_busy(true);
-    let selected = select_candidates::<DB, Row>(&mut session, book, cx, beside, candidates).await;
+    let selected =
+        select_candidates::<DB, Row>(&mut session, book, cx, beside, &mut advised.candidates).await;
     session.set_busy(false);
     selected.map_err(named(prepared.claim, "claim"))?;
     let mut spare = Some(session);
-    for index in 0..candidates.len() {
-        let Some((id, key)) = candidates.get(index) else {
+    for index in 0..advised.candidates.len() {
+        let Some((id, key)) = advised.candidates.get(index) else {
             continue;
         };
         // A refused key is not tried again: it may be free by now, and this row is not the first of
         // its group any more.
-        let done_with = passed.iter().any(|&earlier| {
-            candidates
+        let done_with = advised.passed.iter().any(|&earlier| {
+            advised
+                .candidates
                 .get(earlier)
                 .is_some_and(|(_, other)| other == key)
         });
@@ -132,7 +137,8 @@ where
             took
         };
         if !took {
-            passed.push(index);
+            advised.lost |= book.database_keeps();
+            advised.passed.push(index);
             spare = Some(locked.into_session());
             continue;
         }
@@ -142,18 +148,13 @@ where
         locked.session().set_busy(false);
         let found = found.map_err(named(prepared.take, "take"))?;
         if !found {
+            advised.lost = true;
             // Another holder settled the row between the select and the lock: its key goes, and
-            // the session tries the next candidate.
+            // the session tries the next candidate. One whose release the database did not confirm
+            // closes, and the claim goes on with another.
             let freed = free_key::<DB, Row>(locked.session(), book, &settling, key).await?;
             let session = locked.into_session();
-            if freed {
-                spare = Some(session);
-            } else {
-                // The database did not confirm the release: the session closes, and the claim
-                // goes on with another one.
-                drop(session);
-                spare = None;
-            }
+            spare = freed.then_some(session);
             continue;
         }
         let read = taking.rows.len() - before;
@@ -167,7 +168,7 @@ where
             begin_on(locked.session(), prepared).await?;
         }
         taking.holds.push(book.enter(key, locked.into_session()));
-        passed.push(index);
+        advised.passed.push(index);
         if taking.holds.len() >= limit {
             break;
         }

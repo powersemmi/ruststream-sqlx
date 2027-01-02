@@ -11,7 +11,7 @@ use ruststream::asyncapi::{Binding, Bindings};
 use ruststream::{BrokerMoves, DeclareRetryError, RetryDeclaration, SubscriptionSource};
 #[cfg(feature = "asyncapi")]
 use ruststream_sqlx_dialect::Role;
-use ruststream_sqlx_dialect::{Dialect, Opens};
+use ruststream_sqlx_dialect::{Dialect, Form, KeyPart, Opens};
 #[cfg(feature = "asyncapi")]
 use serde::Serialize;
 
@@ -35,6 +35,38 @@ mod open;
 pub(crate) use description::{Description, Timing, refused_declaration};
 pub use open::Queue;
 pub(crate) use open::{Registration, open};
+
+impl Queue {
+    /// Whether rows of the table may share a lock key: an advisory key that leaves out the id
+    /// column.
+    pub(crate) const fn shares_keys(&self) -> bool {
+        let Form::Advisory(mut parts) = self.spec.form() else {
+            return false;
+        };
+        let id = self.spec.id().name();
+        while let [part, rest @ ..] = parts {
+            if let KeyPart::Column(column) = part
+                && same(column, id)
+            {
+                return false;
+            }
+            parts = rest;
+        }
+        true
+    }
+}
+
+/// `one == other`, which a `const fn` cannot ask of two strings.
+const fn same(one: &str, other: &str) -> bool {
+    let (mut one, mut other) = (one.as_bytes(), other.as_bytes());
+    while let ([first, rest @ ..], [second, others @ ..]) = (one, other) {
+        if *first != *second {
+            return false;
+        }
+        (one, other) = (rest, others);
+    }
+    one.is_empty() && other.is_empty()
+}
 
 /// A subscription to a queue table: the rows of `Row` that the name addresses.
 ///
@@ -481,4 +513,46 @@ struct TableBinding<'a> {
     table: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'a str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use ruststream_sqlx_dialect::{Column, Form, KeyPart, TableSpec};
+
+    use super::Queue;
+    use crate::inbox::engine::{IdAt, Prepared};
+
+    fn queue(form: Form<'static>) -> Queue {
+        Queue {
+            name: "jobs",
+            table: "jobs",
+            row: "app::Job",
+            spec: TableSpec::new("jobs", Column::new("id"), form),
+            id_at: IdAt::First,
+            native_retry_after: false,
+            kinds: None,
+            prepared: Prepared::default(),
+            begin_claim: None,
+            counted_attempt: false,
+            one_writer: false,
+            poll_interval: Duration::from_secs(1),
+            lease: None,
+            cap: None,
+        }
+    }
+
+    #[test]
+    fn rows_share_a_key_that_leaves_out_the_id() {
+        const BY_TENANT: &[KeyPart<'static>] =
+            &[KeyPart::Literal("jobs-"), KeyPart::Column("tenant")];
+        const BY_ID: &[KeyPart<'static>] = &[KeyPart::Column("tenant"), KeyPart::Column("id")];
+        // A column whose name only starts like the id's is not the id.
+        const BY_ID_OF_ANOTHER: &[KeyPart<'static>] = &[KeyPart::Column("id_of_tenant")];
+        assert!(queue(Form::Advisory(BY_TENANT)).shares_keys());
+        assert!(queue(Form::Advisory(BY_ID_OF_ANOTHER)).shares_keys());
+        assert!(!queue(Form::Advisory(BY_ID)).shares_keys());
+        assert!(!queue(Form::RowLock).shares_keys());
+    }
 }

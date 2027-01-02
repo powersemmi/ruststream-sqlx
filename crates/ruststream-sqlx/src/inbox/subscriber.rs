@@ -62,8 +62,11 @@ const CLAIM_RETRY: Duration = Duration::from_secs(1);
 /// after one that found fewer rows it waits the poll interval, or until a publisher of the same
 /// broker writes a row of its table and group (a row the service writes through its own SQL or a
 /// handler's transaction waits for the interval). A write that lands while the subscription
-/// claims ends its next wait at once. A failed claim reaches the stream as an error item and the
-/// next claim waits one second. After `shutdown` the stream ends.
+/// claims ends its next wait at once. In the advisory lock form a claim that took nothing and lost
+/// a row to another claim is followed by another at once, up to eight in a row, and where rows
+/// share a lock key (an advisory key that leaves out the id) a settlement of a single delivery ends
+/// the wait too. A failed claim reaches the stream as an error item and the next claim waits one
+/// second. After `shutdown` the stream ends.
 ///
 /// In the row lock form a message in work holds one connection, and a batch one for all its
 /// messages. A batch's settlements take effect together, when the last of its deliveries
@@ -237,7 +240,7 @@ pub struct InboxSubscriber<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wait {
     /// The poll interval, or a publish of the connection into the subscription's group, or less
-    /// where a woken claim owes a look sooner.
+    /// where a woken claim owes a look sooner. Where rows share a lock key, also a settlement.
     Interval,
     /// A second after a failed claim, whatever is published meanwhile: a persistent failure
     /// cannot spin the loop at the rate of the publishes.
@@ -325,7 +328,25 @@ impl<DB: QueueDatabase, Row: Events<DB>> ClaimBuffers<DB, Row> {
         if let Some(advised) = self.advised.as_deref_mut() {
             advised.holds.clear();
             advised.passed.clear();
+            advised.lost = false;
         }
+    }
+
+    /// Whether the claim lost a candidate to another claim.
+    fn lost(&self) -> bool {
+        self.advised.as_deref().is_some_and(|advised| advised.lost)
+    }
+
+    /// Notes the settlements counted when the claim started.
+    fn started_at(&mut self, seen: usize) {
+        if let Some(advised) = self.advised.as_deref_mut() {
+            advised.seen = seen;
+        }
+    }
+
+    /// The settlements counted when a single claim started, where rows share a lock key.
+    fn seen(&self) -> usize {
+        self.advised.as_deref().map_or(0, |advised| advised.seen)
     }
 }
 
@@ -415,13 +436,17 @@ where
             match claimed {
                 Ok((taken, 0)) => {
                     self.end_empty(taken).await;
-                    self.wait = Some(Wait::Interval);
+                    if !self.flow.claims_again(self.claimed.lost()) {
+                        self.wait = Some(Wait::Interval);
+                    }
                 }
                 Ok((taken, count)) => {
+                    self.flow.took();
                     self.wait = (count < limit).then_some(Wait::Interval);
                     return Some(Ok((taken, count)));
                 }
                 Err(error) => {
+                    self.flow.claims_again(false);
                     self.wait = Some(Wait::Failed);
                     return Some(Err(error));
                 }
@@ -516,6 +541,11 @@ where
             beside: running,
             limit: self.flow.claim_limit(self.in_work()),
             sight: self.skew.sight(),
+            seen: if self.queue.shares_keys() {
+                self.settled.count()
+            } else {
+                0
+            },
             #[cfg(feature = "testing")]
             in_process: self
                 .shared
@@ -589,11 +619,13 @@ where
             };
             match claimed {
                 Ok(taken) if buffers.rows.is_empty() => {
+                    let (lost, seen) = (buffers.lost(), buffers.seen());
                     self.end_empty(taken).await;
                     self.skew.saw(buffers.sight);
                     claims.put_back(buffers);
                     self.flow.found_nothing();
-                    if claims.running() == 0 {
+                    if claims.running() == 0 && !self.flow.claims_again(lost) {
+                        self.skew.settled_past = self.queue.shares_keys().then_some(seen);
                         self.wait = Some(Wait::Interval);
                     }
                 }
@@ -606,6 +638,7 @@ where
                 Err((statement, source)) => {
                     claims.put_back(buffers);
                     self.flow.found_nothing();
+                    self.flow.claims_again(false);
                     self.wait = Some(Wait::Failed);
                     return Some(Err(self.failed(statement, source)));
                 }
@@ -732,6 +765,8 @@ pub(crate) struct ClaimOne<DB: QueueDatabase, Row: Events<DB>> {
     limit: usize,
     /// Whether the claim reads the "now" it binds.
     sight: Sight,
+    /// The settlements counted as the claim starts, where rows share a lock key.
+    seen: usize,
     /// The connection, where it runs in process.
     #[cfg(feature = "testing")]
     in_process: Option<Arc<Shared<DB>>>,
@@ -756,6 +791,7 @@ where
         beside,
         limit,
         sight,
+        seen,
         ..
     } = one;
     buffers.sight = sight;
@@ -763,7 +799,7 @@ where
     #[cfg(feature = "testing")]
     if let Some(shared) = one.in_process {
         let now = shared.harness.now();
-        let (claimed, buffers) = off_clock(async move {
+        let (claimed, mut buffers) = off_clock(async move {
             let claimed = claim_rows(pool, queue, holding, limit, beside, now, &mut buffers).await;
             (claimed, buffers)
         })
@@ -774,6 +810,7 @@ where
                 .harness
                 .claimed(QueueAt::read(queue), buffers.rows.len());
         }
+        buffers.started_at(seen);
         return (claimed, buffers);
     }
     let claimed = claim_rows(
@@ -786,6 +823,7 @@ where
         &mut buffers,
     )
     .await;
+    buffers.started_at(seen);
     (claimed, buffers)
 }
 
@@ -854,6 +892,7 @@ where
         advised,
         transactions,
         sight,
+        ..
     } = claimed;
     let book = match holding {
         Holding::Transaction(closing) => {

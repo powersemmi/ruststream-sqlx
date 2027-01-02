@@ -866,6 +866,13 @@ impl<DB: Database> LockBook<DB> {
         matches!(self.kept_by, KeptBy::Process)
     }
 
+    /// Whether the database keeps the locks, which the claim's select probes: a key it then
+    /// refuses was locked since the select. A service's or the process's lock says nothing of
+    /// when it was taken.
+    pub(crate) const fn database_keeps(&self) -> bool {
+        matches!(self.kept_by, KeptBy::Database)
+    }
+
     /// How many keys in work a claim's select may meet without leaving them out, so the claim
     /// reads that many candidates past its limit: the keys the process keeps for the book's
     /// database, in every subscription and broker of the process; the subscription's deliveries in

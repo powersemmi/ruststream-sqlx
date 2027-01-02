@@ -32,6 +32,11 @@ pub(crate) enum Spread {
     OneForAll,
 }
 
+/// The claims that may follow one another at once, each after the one before it lost the candidate
+/// it selected. A key held for long is left out by the select, so it makes no run of losses; the
+/// bound keeps a subscription that keeps losing to other claims from spinning the database.
+const LOST_IN_A_ROW: u8 = 8;
+
 /// What a subscription of single deliveries knows of its workers and its connections, from poll to
 /// poll.
 #[derive(Debug)]
@@ -50,6 +55,8 @@ pub(crate) struct Flow {
     /// Whether a delivery in work holds a connection: in every form but the lease form, and in
     /// transactional mode in that one too.
     holds: bool,
+    /// The claims that followed at once since a claim took a row or the subscription waited.
+    losses: u8,
 }
 
 impl Flow {
@@ -64,6 +71,7 @@ impl Flow {
             spread,
             budget,
             holds,
+            losses: 0,
         }
     }
 
@@ -126,6 +134,16 @@ impl Flow {
     /// A claim took a row.
     pub(crate) fn took(&mut self) {
         self.probing = false;
+        self.losses = 0;
+    }
+
+    /// Whether the claim after one that took nothing follows at once: that one `lost` its
+    /// candidate, and fewer than [`LOST_IN_A_ROW`] claims followed at once before. Otherwise the
+    /// subscription waits, and the count starts again.
+    pub(crate) fn claims_again(&mut self, lost: bool) -> bool {
+        let again = lost && self.losses < LOST_IN_A_ROW;
+        self.losses = if again { self.losses + 1 } else { 0 };
+        again
     }
 
     /// A claim took nothing, or failed.
@@ -472,6 +490,32 @@ mod tests {
         flow.took();
         assert!(flow.may_start(0, 0, || 1));
         assert!(flow.waits_for_a_settlement(0, 1));
+    }
+
+    /// The claims that follow at once while each one loses its candidate.
+    fn in_a_row(flow: &mut Flow) -> usize {
+        std::iter::from_fn(|| flow.claims_again(true).then_some(()))
+            .take(100)
+            .count()
+    }
+
+    #[test]
+    fn eight_claims_follow_a_loss_then_the_subscription_waits() {
+        let mut flow = row_lock();
+        assert_eq!(in_a_row(&mut flow), 8);
+        // The wait started the count again.
+        assert_eq!(in_a_row(&mut flow), 8);
+    }
+
+    #[test]
+    fn a_row_taken_or_a_claim_that_lost_nothing_starts_the_count_again() {
+        let mut flow = row_lock();
+        assert!(flow.claims_again(true));
+        flow.took();
+        assert_eq!(in_a_row(&mut flow), 8);
+        assert!(flow.claims_again(true));
+        assert!(!flow.claims_again(false));
+        assert_eq!(in_a_row(&mut flow), 8);
     }
 
     #[tokio::test]
