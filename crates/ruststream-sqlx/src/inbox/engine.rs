@@ -33,7 +33,8 @@ pub use context::{Claiming, Leasing, Now, Settling, TimeFor, Via};
 pub use helpers::put;
 use helpers::run;
 pub(crate) use helpers::{
-    arguments, attempt_in, first_header, later, lease, micros, no_lease, now, unbound, unprepared,
+    arguments, attempt_in, bind_arguments, first_header, later, lease, micros, no_lease, now,
+    unbound, unprepared,
 };
 pub(crate) use settle::{ack, dead_letter, discard, extend, retry, retry_after};
 pub use statements::{Prepared, Savepoint, Stmt};

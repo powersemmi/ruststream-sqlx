@@ -79,6 +79,90 @@ fn the_database_renders_the_key_and_guards_its_length() -> Result<(), StatementE
     Ok(())
 }
 
+/// `key` as the server renders it under the test's database.
+fn named(parts: &str) -> String {
+    guarded(&format!("CONCAT_WS('', LOWER(DATABASE()), '.', {parts})"))
+}
+
+/// The claim of rows that share keys, whose key's text `parts` render: the claimable rows whose
+/// text has the sum of a free row's text.
+fn of_free_sums(parts: &str, conditions: &str, order: &str) -> String {
+    let lock = named(parts);
+    let sum = format!("CRC32(CONCAT_WS('', {parts}))");
+    let (outer, inner) = if conditions.is_empty() {
+        ("WHERE ".to_owned(), "WHERE ".to_owned())
+    } else {
+        (
+            format!("WHERE {conditions} AND "),
+            format!("WHERE {conditions} AND "),
+        )
+    };
+    format!(
+        "SELECT `job_id`, {lock} AS `__lock` FROM `jobs` {outer}CASE WHEN {sum} IN (SELECT /*+ SUBQUERY(MATERIALIZATION) */ `__sum` FROM (SELECT {sum} AS `__sum` FROM `jobs` {inner}IS_USED_LOCK({lock}) IS NULL ORDER BY {order} LIMIT ?) AS __free) THEN 1 ELSE 0 END = 1 ORDER BY {order} LIMIT ?"
+    )
+}
+
+#[test]
+fn rows_that_share_a_key_give_the_claim_their_rows_from_the_first() -> Result<(), StatementError> {
+    assert_eq!(
+        claim_keyed(&[KeyPart::Column("tenant")])?.sql(),
+        of_free_sums("`tenant`", "", "`job_id`"),
+    );
+    // Two columns make one text, and a column named twice needs no care of its own.
+    let two = claim_keyed(&[
+        KeyPart::Column("tenant"),
+        KeyPart::Literal("-"),
+        KeyPart::Column("kind"),
+    ])?;
+    assert_eq!(
+        two.sql(),
+        of_free_sums("`tenant`, '-', `kind`", "", "`job_id`"),
+    );
+    // A key of no column is one text for every row.
+    assert_eq!(
+        claim_keyed(&[KeyPart::Literal("ledger")])?.sql(),
+        of_free_sums("'ledger'", "", "`job_id`"),
+    );
+    assert_eq!(
+        claim_keyed(&[KeyPart::Column("tenant")])?.params(),
+        [Param::Limit, Param::Limit]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_rows_of_a_key_are_among_the_claimable_rows() -> Result<(), StatementError> {
+    const TENANT: &[KeyPart<'static>] = &[KeyPart::Column("tenant")];
+    let claim = MySql.advisory_claim(
+        &TableSpec::new("jobs", Column::new("job_id"), Form::Advisory(TENANT))
+            .group(Column::new("name"))
+            .retry_after(Column::new("retry_after"))
+            .priority(Column::new("priority"))
+            .processed_at(Column::new("processed_at")),
+    )?;
+    let conditions = "`name` = ? AND `retry_after` <= ? AND `processed_at` IS NULL";
+    assert_eq!(
+        claim.sql(),
+        of_free_sums(
+            "`tenant`",
+            conditions,
+            "`priority`, `retry_after`, `job_id`"
+        ),
+    );
+    assert_eq!(
+        claim.params(),
+        [
+            Param::Group,
+            Param::Now,
+            Param::Group,
+            Param::Now,
+            Param::Limit,
+            Param::Limit
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_lock_name_starts_with_the_database_of_its_table() -> Result<(), StatementError> {
     // A table in a named database puts that name first; a table of the connection's default

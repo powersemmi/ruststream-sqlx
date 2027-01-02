@@ -1,7 +1,7 @@
 ---
 sidebar_position: 2
 title: Advisory
-description: "advisory_lock = \"..\" holds each row by a lock on its key: rows that share a key go into work one at a time, and a crashed session frees its rows."
+description: "advisory_lock = \"..\" holds each row by a lock on its key: rows that share a key go into work in order, one at a time, and a crashed session frees its rows."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -9,12 +9,13 @@ import TabItem from '@theme/TabItem';
 
 # Advisory
 
-`advisory_lock = ".."` holds each row by a lock on its key: rows that share a key go into work one at a time, and a crashed session frees its rows.
+`advisory_lock = ".."` holds each row by a lock on its key: rows that share a key go into work in order, one at a time, and a crashed session frees its rows.
 
 `advisory_lock = "video_jobs-{channel}"` in `#[inbox(..)]` names each row's lock key: a placeholder names a field, the key reads its column, and the database renders the key as text.
-A key on the row's id holds each row alone; a key on another column keeps the rows that share it in work one at a time.
+A key on the row's id holds each row alone; a key on another column keeps the rows that share it going into work in order, one at a time.
 A key belongs to the database, not to its table, so a key that starts with its table's name keeps two tables apart.
 A claim selects as many due rows as it may take, in claim order, each with its key.
+Of the rows that share a key, it takes only the first due one.
 It locks each key on a connection of its own, without waiting, and passes over a key held elsewhere.
 Then it takes the row while the row is still claimable: the take counts the attempt and reads the row, and it commits, so a crash spends an attempt.
 The connection that holds the delivery keeps the lock, and no transaction stays open while the handler runs.

@@ -4,7 +4,8 @@
 //! `Routed` publish what a `Repository` one does, a row-mode subscription, single or batched, what
 //! a payload-mode one over the same table does, a headers-layout delivery what a flat row-mode one
 //! does until its headers are read and then what its header map needs, a fetch of the service's own
-//! over a join what a raw sqlx loop running the same statements does, and a publish that wakes a
+//! over a join what a raw sqlx loop running the same statements does, an advisory queue whose
+//! rows share a lock key what one keyed by id does, and a publish that wakes a
 //! waiting subscription what one that wakes none does. Under the outbox, a message it does not
 //! track allocates what it does without the middlewares, and a tracked one what a raw sqlx loop
 //! does plus its id header.
@@ -49,6 +50,7 @@ use sqlx_core::transaction::TransactionManager;
 use tokio::time::timeout;
 
 use live::postgres::{URL, database};
+use live::rows::advisory::{self, TENANT};
 use live::rows::lease;
 use live::rows::row_lock::{OrderJob, OrderMail, Plain};
 use live::{Database, url};
@@ -171,6 +173,20 @@ struct HeadedAsRow {
     note: Option<String>,
 }
 
+/// The tenant queue's columns with a lock key of each row's own, so a row costs the driver's
+/// decode of the same columns as `advisory::Keyed`'s.
+#[derive(Debug, Inbox, sqlx::FromRow)]
+#[inbox(table = "plain_jobs", advisory_lock = "plain_jobs-{id}")]
+struct KeyedById {
+    #[field(id, generated)]
+    id: i64,
+    #[field(attempt, generated)]
+    attempt: i16,
+    tenant: String,
+    #[field(payload)]
+    payload: Vec<u8>,
+}
+
 /// The group of the headed jobs, and the name of their subscription.
 const ORDERS: &str = "orders";
 
@@ -232,6 +248,19 @@ async fn fill_keyed(pool: &PgPool, count: u64) {
     .expect("the rows write");
 }
 
+/// Writes `count` rows of one tenant into `plain_jobs`.
+async fn fill_tenant(pool: &PgPool, count: u64) {
+    sqlx::query(
+        "INSERT INTO plain_jobs (tenant, payload) \
+         SELECT $1, '\\x01' FROM generate_series(1, $2)",
+    )
+    .bind(TENANT)
+    .bind(i64::try_from(count).expect("a count of rows"))
+    .execute(pool)
+    .await
+    .expect("the rows write");
+}
+
 /// Writes `count` jobs of the group `orders` into `headed_jobs`, each with a tenant, a trace and
 /// an order.
 async fn fill_headed(pool: &PgPool, count: u64) {
@@ -265,6 +294,26 @@ where
         delivery.ack().await.expect("the ack");
     }
     (blocks() - start) / MESSAGES
+}
+
+/// The advisory lock form: a claim over rows that share a lock key costs what one over rows
+/// with keys of their own does. `fills` writes the rows.
+async fn assert_shared_keys(connected: &ConnectedSqlxBroker<Postgres>, fills: &PgPool) {
+    fill_tenant(fills, WARMUP + MESSAGES).await;
+    let own_keys = typed_subscription_cost(
+        connected,
+        InboxQueue::<KeyedById>::new("plain"),
+        read_payload,
+    )
+    .await;
+    fill_tenant(fills, WARMUP + MESSAGES).await;
+    let shared_keys = typed_subscription_cost(
+        connected,
+        InboxQueue::<advisory::Keyed>::new("plain"),
+        read_payload,
+    )
+    .await;
+    dhat::assert_eq!(shared_keys, own_keys);
 }
 
 /// What a codec reads of a payload-mode delivery.
@@ -751,6 +800,7 @@ async fn each_path_allocates_what_its_reference_does() {
     let routed_cost = publish(&routed).await;
     dhat::assert_eq!(routed_cost, repository_cost);
 
+    assert_shared_keys(&connected, &db.pool).await;
     assert_headers_layout(&connected, &db.pool).await;
     assert_join_fetch(&connected, &pool, &db.pool).await;
     connected.shutdown().await.expect("the broker shuts down");

@@ -1,11 +1,11 @@
 //! The advisory lock form's default events: the candidates of a claim with their keys, the lock and
 //! the unlock of a key, and the take of a candidate whose key the delivery's session holds.
 
-use sqlx::{Decode, Error, Type};
+use sqlx::{Arguments, Decode, Error, Type};
 
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{
-    Claimed, Claiming, Event, Events, Settling, Stmt, Values, arguments, unprepared,
+    Claimed, Claiming, Event, Events, Settling, Stmt, Values, arguments, bind_arguments, unprepared,
 };
 
 /// The candidates of one claim: ids with their keys, kept between claims so a key's buffer is
@@ -103,7 +103,12 @@ where
         .prepared
         .claim
         .ok_or_else(|| unprepared(Event::Claim))?;
-    let arguments = arguments::<DB, Row>(statement, &Values::claiming(*cx, Event::Claim, None))?;
+    // The select for shared keys binds its parameters twice, and the buffer would grow once more
+    // per claim. 16 bytes hold a length and an 8-byte value.
+    let mut room = DB::Arguments::default();
+    room.reserve(statement.params.len(), statement.params.len() * 16);
+    let values = Values::claiming(*cx, Event::Claim, None);
+    let arguments = bind_arguments::<DB, Row>(statement, &values, room)?;
     out.clear();
     DB::fetch_candidates(conn, statement.sql, arguments, out).await
 }
