@@ -254,7 +254,7 @@ mod rows_waiting_ahead {
 
 /// The messages of the warnings logged while it is the thread's subscriber.
 #[derive(Clone, Default)]
-struct Warnings(Arc<Mutex<Vec<String>>>);
+pub(super) struct Warnings(pub(super) Arc<Mutex<Vec<String>>>);
 
 struct Fields<'a>(&'a mut String);
 

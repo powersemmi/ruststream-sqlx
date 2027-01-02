@@ -239,7 +239,10 @@ impl Drop for InWork {
 }
 
 /// A slot a claim runs in: boxed once, its storage reused by every claim after.
-type Slot<Fut> = Pin<Box<Option<Fut>>>;
+pub(crate) type Slot<Fut> = Pin<Box<Option<Fut>>>;
+
+/// What takes over a claim still in flight when its [`Claims`] drop, beside the rows it takes.
+pub(crate) type Abandon<Fut> = Box<dyn FnMut(Slot<Fut>, usize) + Send>;
 
 /// The claims of a subscription in flight, each in a slot of its own, polled together on the
 /// subscription's task.
@@ -253,31 +256,29 @@ pub(crate) struct Claims<Args, Buffers, Make, Fut> {
     slots: Vec<Slot<Fut>>,
     idle: Vec<Buffers>,
     running: usize,
+    /// The rows the last claim started takes: a claim takes several only where it runs alone.
+    pub(crate) limit: usize,
+    /// Boxed once per stream, and called only for a claim its stream leaves in flight.
+    abandon: Option<Abandon<Fut>>,
 }
 
 impl<Args, Buffers, Make, Fut> Claims<Args, Buffers, Make, Fut> {
     /// No claims yet; each one runs the future `make` builds from its arguments and buffers.
-    pub(crate) const fn new(make: Make) -> Self {
+    pub(crate) const fn new(make: Make, abandon: Option<Abandon<Fut>>) -> Self {
         Self {
             make,
             _args: PhantomData,
             slots: Vec::new(),
             idle: Vec::new(),
             running: 0,
+            limit: 0,
+            abandon,
         }
     }
 
     /// The claims in flight.
     pub(crate) const fn running(&self) -> usize {
         self.running
-    }
-
-    /// Buffers for a claim run outside the slots: idle ones, or new ones.
-    pub(crate) fn buffers(&mut self) -> Buffers
-    where
-        Buffers: Default,
-    {
-        self.idle.pop().unwrap_or_default()
     }
 
     /// Buffers a claim handed back, for the next one.
@@ -288,6 +289,19 @@ impl<Args, Buffers, Make, Fut> Claims<Args, Buffers, Make, Fut> {
     #[cfg(test)]
     fn slots(&self) -> usize {
         self.slots.len()
+    }
+}
+
+impl<Args, Buffers, Make, Fut> Drop for Claims<Args, Buffers, Make, Fut> {
+    fn drop(&mut self) {
+        if self.running == 0 {
+            return;
+        }
+        if let Some(abandon) = self.abandon.as_mut() {
+            for slot in self.slots.drain(..).filter(|slot| slot.is_some()) {
+                abandon(slot, self.limit);
+            }
+        }
     }
 }
 
@@ -559,10 +573,13 @@ mod tests {
 
     #[test]
     fn a_slot_is_reused_by_the_next_claim() {
-        let mut claims = Claims::<(), Vec<u8>, _, _>::new(|(): (), mut buffer: Vec<u8>| {
-            buffer.push(1);
-            ready(buffer)
-        });
+        let mut claims = Claims::<(), Vec<u8>, _, _>::new(
+            |(): (), mut buffer: Vec<u8>| {
+                buffer.push(1);
+                ready(buffer)
+            },
+            None,
+        );
         futures::executor::block_on(async {
             for round in 1..=3 {
                 let started = claims.start(());

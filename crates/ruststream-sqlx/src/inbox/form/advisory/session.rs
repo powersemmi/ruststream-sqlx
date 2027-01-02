@@ -194,9 +194,14 @@ impl<DB: Database> Drop for Session<DB> {
     }
 }
 
-/// The sessions of one broker being closed, the connections of claims cut short draining, and the
-/// releases of lease deliveries dropped unsettled: `shutdown` waits until none is, and counts the closes of sessions that held a lock it waited
-/// for.
+tokio::task_local! {
+    /// Set while a claim given up on drops, whose connections are closed rather than drained.
+    static ABANDONED: ();
+}
+
+/// The sessions of one broker being closed, the claims cut short that drain or go on, and the
+/// releases of lease deliveries dropped unsettled: `shutdown` waits until none is, and counts the
+/// closes of sessions that held a lock it waited for.
 pub(crate) struct Closing {
     /// The closes started and not yet ended; in process, also the sessions of claims the book
     /// does not hold yet.
@@ -230,13 +235,13 @@ impl Closing {
         }))
     }
 
-    /// Marks the start of `shutdown`: from here on, a session that held a lock and ends its close
-    /// counts as closed by force.
     /// Work `shutdown` waits for until the returned value drops: it ends by a limit of its own.
     pub(crate) fn count(&'static self) -> Counted {
         Counted::new(self, false)
     }
 
+    /// Marks the start of `shutdown`: from here on, a session that held a lock and ends its close
+    /// counts as closed by force.
     pub(crate) fn begin_shutdown(&self) {
         self.shutting.store(true, Ordering::SeqCst);
     }
@@ -305,6 +310,28 @@ impl Closing {
         self.run(work);
     }
 
+    /// Runs `work`, what is left of a claim its stream dropped, in a task `shutdown` waits for,
+    /// within the limit of a close. Past it `late` runs, and `work` is dropped with its
+    /// connections closed at once: `shutdown` waits no further for them.
+    pub(crate) fn finish(
+        &'static self,
+        work: impl Future<Output = ()> + Send + 'static,
+        late: impl FnOnce() + Send + 'static,
+    ) {
+        let counted = Counted::new(self, false);
+        self.run(async move {
+            let _counted = counted;
+            let mut work = Box::pin(work);
+            if tokio::time::timeout(CLOSE_TIMEOUT, &mut work)
+                .await
+                .is_err()
+            {
+                late();
+                ABANDONED.sync_scope((), || drop(work));
+            }
+        });
+    }
+
     /// Ends `conn`, which a claim cut short left with a statement in flight: detached from its
     /// pool, it waits on the broker's runtime for the server to end that statement, rolls back the
     /// claim's transaction where `open` says it may hold one, and closes. Counted until it ends,
@@ -316,6 +343,10 @@ impl Closing {
         // and a claim may be dropped where none runs.
         let _entered = self.runtime.enter();
         let mut raw = conn.detach();
+        // The connection of a claim given up on: dropping it closes its socket.
+        if ABANDONED.try_with(|()| ()).is_ok() {
+            return;
+        }
         let counted = Counted::new(self, false);
         let work = async move {
             let _counted = counted;

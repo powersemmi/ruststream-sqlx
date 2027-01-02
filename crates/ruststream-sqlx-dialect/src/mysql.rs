@@ -459,6 +459,10 @@ impl Lease for MySql {
         self.stamp_statement(spec)
     }
 
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        self.give_back_statement(spec)
+    }
+
     fn claim_writes_lease(&self) -> bool {
         false
     }

@@ -14,6 +14,7 @@ mod backlog;
 mod batches;
 mod claims;
 mod concurrency;
+mod cut_claim;
 mod fifo;
 mod groups;
 mod lease;
