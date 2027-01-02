@@ -410,6 +410,8 @@ where
         &mut self,
         limit: usize,
     ) -> Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>> {
+        // A single stream of the subscription may have left its count, long past by now.
+        self.skew.settled_past = None;
         loop {
             match self.wait.take() {
                 Some(Wait::Interval) => match self.idle().await? {
@@ -624,7 +626,9 @@ where
                     self.skew.saw(buffers.sight);
                     claims.put_back(buffers);
                     self.flow.found_nothing();
-                    if claims.running() == 0 && !self.flow.claims_again(lost) {
+                    if claims.running() > 0 {
+                        self.flow.ended_beside(lost);
+                    } else if !self.flow.claims_again(lost) {
                         self.skew.settled_past = self.queue.shares_keys().then_some(seen);
                         self.wait = Some(Wait::Interval);
                     }

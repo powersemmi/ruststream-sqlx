@@ -13,6 +13,7 @@ A publish through the broker wakes the subscriptions of its table and group in t
 A subscription claims rows as long as its claims come back full.
 After a claim that found fewer rows than it asked for, it waits the [poll interval](../subscriptions/poll-interval.md): one second unless the broker or the subscription sets another.
 Two things end the wait early: a publish from the same process, and a [Postgres notification](./listen-notify.md).
+Where rows share an [advisory lock](../forms/advisory.md) key, a settlement under a handler of single messages ends it too.
 
 Every publish through the broker wakes: a [`Repository`](../publishing/index.md), a [route](../publishing/route.md), a reply or an `Out` slot published through either of them, and a test's input through the harness.
 In a table with groups, a publish wakes the subscriptions of its own group, and the others keep their wait.

@@ -57,6 +57,8 @@ pub(crate) struct Flow {
     holds: bool,
     /// The claims that followed at once since a claim took a row or the subscription waited.
     losses: u8,
+    /// Whether a claim that ended beside others still in flight lost its candidate.
+    lost: bool,
 }
 
 impl Flow {
@@ -72,6 +74,7 @@ impl Flow {
             budget,
             holds,
             losses: 0,
+            lost: false,
         }
     }
 
@@ -137,10 +140,18 @@ impl Flow {
         self.losses = 0;
     }
 
-    /// Whether the claim after one that took nothing follows at once: that one `lost` its
-    /// candidate, and fewer than [`LOST_IN_A_ROW`] claims followed at once before. Otherwise the
-    /// subscription waits, and the count starts again.
+    /// A claim took nothing while others are in flight, and `lost` its candidate or not. One of the
+    /// others may have left the key out while this claim held it, so the loss waits for the last.
+    pub(crate) fn ended_beside(&mut self, lost: bool) {
+        self.lost |= lost;
+    }
+
+    /// Whether the claim after one that took nothing, the last in flight, follows at once: that
+    /// one, or one that [ended beside it](Self::ended_beside), `lost` its candidate, and fewer
+    /// than [`LOST_IN_A_ROW`] claims followed at once before. Otherwise the subscription waits, and
+    /// the count starts again.
     pub(crate) fn claims_again(&mut self, lost: bool) -> bool {
+        let lost = std::mem::take(&mut self.lost) || lost;
         let again = lost && self.losses < LOST_IN_A_ROW;
         self.losses = if again { self.losses + 1 } else { 0 };
         again
@@ -516,6 +527,15 @@ mod tests {
         assert!(flow.claims_again(true));
         assert!(!flow.claims_again(false));
         assert_eq!(in_a_row(&mut flow), 8);
+    }
+
+    #[test]
+    fn a_loss_beside_other_claims_counts_once_when_the_last_one_ends() {
+        let mut flow = row_lock();
+        flow.ended_beside(true);
+        flow.ended_beside(false);
+        assert!(flow.claims_again(false));
+        assert!(!flow.claims_again(false));
     }
 
     #[tokio::test]

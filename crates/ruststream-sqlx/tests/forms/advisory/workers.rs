@@ -498,3 +498,206 @@ mod stamped_ahead {
         }
     }
 }
+
+/// Batches read from a subscription whose single stream waited before.
+#[cfg(feature = "sqlite")]
+mod batches_after_a_stream {
+    use std::future::{Future, ready};
+
+    use ruststream_sqlx::{Lock, Unlock};
+    use sqlx::{Sqlite, SqliteConnection};
+
+    use super::*;
+    use crate::live::NextBatch;
+    use crate::live::sqlite::database;
+
+    /// A job whose service's lock grants the first attempt alone and writes each one down.
+    #[derive(Debug, Inbox, FromRow)]
+    #[inbox(
+        table = "plain_jobs",
+        advisory_lock = "order-{tenant}",
+        custom(lock, unlock)
+    )]
+    struct GrantedOnce {
+        #[field(id, generated)]
+        id: i64,
+        #[field(attempt, generated)]
+        attempt: i16,
+        tenant: String,
+        #[field(payload)]
+        payload: Vec<u8>,
+    }
+
+    impl Lock<Sqlite> for GrantedOnce {
+        async fn lock(conn: &mut SqliteConnection, key: &str) -> Result<bool, sqlx::Error> {
+            let tried = sqlx::query("INSERT INTO lock_tries (lock_key) VALUES (?)")
+                .bind(key)
+                .execute(conn)
+                .await?;
+            Ok(tried.last_insert_rowid() == 1)
+        }
+    }
+
+    impl Unlock<Sqlite> for GrantedOnce {
+        fn unlock(
+            _: &mut SqliteConnection,
+            _: &str,
+        ) -> impl Future<Output = Result<bool, sqlx::Error>> + Send {
+            ready(Ok(true))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn they_wait_for_the_poll() {
+        let Some(db) = database().await else { return };
+        sqlx::query("CREATE TABLE lock_tries (lock_key TEXT)")
+            .execute(&db.pool)
+            .await
+            .expect("the table of tries creates");
+        db.plain(&[b"first".as_slice(), b"second".as_slice()]).await;
+        let connected = SqlxBroker::new(db.pool.clone())
+            .poll_interval(AN_HOUR)
+            .connect()
+            .await
+            .expect("the broker connects");
+        let mut subscriber = InboxQueue::<GrantedOnce>::new("order")
+            .subscribe(&connected)
+            .await
+            .expect("the subscription opens");
+        {
+            let mut deliveries = pin!(subscriber.stream());
+            let first = tokio::time::timeout(CLAIMED, deliveries.next())
+                .await
+                .expect("the first row is claimed")
+                .expect("the stream goes on")
+                .expect("the claim");
+            let refused = tokio::time::timeout(MOMENT, deliveries.next()).await;
+            assert!(refused.is_err(), "a refused row was delivered");
+            first.ack().await.expect("the row settles");
+        }
+        {
+            let mut batches = pin!(subscriber.batches(nonzero!(2_usize)));
+            let refused = tokio::time::timeout(MOMENT, batches.next()).await;
+            assert!(refused.is_err(), "a refused row was delivered");
+        }
+        // The row granted, then one claim of the stream and one of the batches.
+        assert_eq!(db.count("lock_tries").await, 3);
+        drop(subscriber);
+        connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+}
+
+/// Two claims in flight: one loses its row, then the other one, which began while the first held
+/// the key, ends with nothing.
+#[cfg(feature = "postgres")]
+mod lost_beside_another_claim {
+    use ruststream_sqlx::{Lock, Unlock};
+    use sqlx::{PgConnection, Postgres};
+
+    use super::*;
+    use crate::live::postgres::database;
+
+    /// A job whose service's lock counts the attempts on the key of tenant `g`. The first one finds
+    /// its row settled and the next one written, and the second is refused once the first claim has
+    /// ended.
+    #[derive(Debug, Inbox, FromRow)]
+    #[inbox(
+        table = "plain_jobs",
+        advisory_lock = "order-{tenant}",
+        custom(lock, unlock)
+    )]
+    struct Crossed {
+        #[field(id, generated)]
+        id: i64,
+        #[field(attempt, generated)]
+        attempt: i16,
+        tenant: String,
+        #[field(payload)]
+        payload: Vec<u8>,
+    }
+
+    impl Lock<Postgres> for Crossed {
+        async fn lock(conn: &mut PgConnection, key: &str) -> Result<bool, sqlx::Error> {
+            if key == "order-g" {
+                let attempt: i64 = sqlx::query_scalar("SELECT nextval('lock_attempts')")
+                    .fetch_one(&mut *conn)
+                    .await?;
+                if attempt == 1 {
+                    sqlx::query(
+                        "WITH settled AS (DELETE FROM plain_jobs WHERE payload = 'lost') \
+                         INSERT INTO plain_jobs (tenant, payload) VALUES ('g', 'next')",
+                    )
+                    .execute(&mut *conn)
+                    .await?;
+                } else if attempt == 2 {
+                    tokio::time::sleep(MOMENT).await;
+                    return Ok(false);
+                }
+            }
+            sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
+                .bind(key)
+                .fetch_one(conn)
+                .await
+        }
+    }
+
+    impl Unlock<Postgres> for Crossed {
+        async fn unlock(conn: &mut PgConnection, key: &str) -> Result<bool, sqlx::Error> {
+            sqlx::query_scalar("SELECT pg_advisory_unlock(hashtext($1))")
+                .bind(key)
+                .fetch_one(conn)
+                .await
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_loss_is_followed_by_another_claim() {
+        let Some(db) = database().await else { return };
+        sqlx::raw_sql(
+            "CREATE SEQUENCE lock_attempts; \
+             INSERT INTO plain_jobs (tenant, payload) VALUES ('a', 'a'), ('b', 'b')",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("the rows write");
+        let connected = SqlxBroker::new(db.pool.clone())
+            .poll_interval(AN_HOUR)
+            .connect()
+            .await
+            .expect("the broker connects");
+        let mut subscriber = InboxQueue::<Crossed>::new("order")
+            .subscribe(&connected)
+            .await
+            .expect("the subscription opens");
+        {
+            let mut deliveries = pin!(subscriber.stream());
+            let mut next = async || {
+                tokio::time::timeout(CLAIMED, deliveries.next())
+                    .await
+                    .expect("a row is claimed at once")
+                    .expect("the stream goes on")
+                    .expect("the claim")
+            };
+            // Two deliveries in work at once: the subscription claims for two workers from now on.
+            let (a, b) = (next().await, next().await);
+            sqlx::query("INSERT INTO plain_jobs (tenant, payload) VALUES ('g', 'lost')")
+                .execute(&db.pool)
+                .await
+                .expect("the row writes");
+            a.ack().await.expect("the row settles");
+            b.ack().await.expect("the row settles");
+            let after = next().await;
+            assert_eq!(after.payload(), b"next");
+            after.ack().await.expect("the row settles");
+        }
+        let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM lock_attempts")
+            .fetch_one(&db.pool)
+            .await
+            .expect("the attempts read");
+        assert_eq!(attempts, 3, "two claims were in flight, and one followed");
+        drop(subscriber);
+        connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+}
