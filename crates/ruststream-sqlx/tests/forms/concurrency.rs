@@ -91,6 +91,45 @@ live::matrix! {
         assert_eq!(all, ids, "every row was delivered once");
         db.finish().await;
     }
+
+    // A consumer that drops a delivery is free at once, whenever its row comes back: it is one
+    // worker still. A claim for a second one would stay in flight while the first works, with a
+    // connection and maybe a row nobody handles.
+    #[tokio::test]
+    async fn a_dropped_delivery_does_not_count_as_another_worker() {
+        let Some(db) = database().await else { return };
+        db.plain_ids(4).await;
+        let connected = SqlxBroker::new(db.pool.clone())
+            .connect()
+            .await
+            .expect("connects");
+        let mut subscriber = InboxQueue::<Plain>::new("plain")
+            .subscribe(&connected)
+            .await
+            .expect("opens");
+        let in_use = || usize::try_from(db.pool.size()).expect("fits") - db.pool.num_idle();
+        {
+            let mut deliveries = pin!(subscriber.stream());
+            let first = deliveries.next().await.expect("goes on").expect("claims");
+            // A lease claim's connection goes back to the pool in a task of its own.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let one_in_work = in_use();
+            drop(first);
+            let second = deliveries.next().await.expect("goes on").expect("claims");
+            second.ack().await.expect("settles");
+            // The first one's release ends too, so nothing is in work.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let third = deliveries.next().await.expect("goes on").expect("claims");
+            live::until("one delivery in work and no claim beside it", async || {
+                in_use() <= one_in_work
+            })
+            .await;
+            third.ack().await.expect("settles");
+        }
+        drop(subscriber);
+        connected.shutdown().await.expect("stops");
+        db.finish().await;
+    }
 }
 
 /// What only SQLite runs: a claim of the service's own reads before it writes, so its transaction

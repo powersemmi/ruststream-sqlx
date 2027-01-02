@@ -186,6 +186,10 @@ impl Lease for AnyDialect {
         self.lease.stamp(spec)
     }
 
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        self.lease.give_back(spec)
+    }
+
     fn claim_writes_lease(&self) -> bool {
         self.lease.claim_writes_lease()
     }

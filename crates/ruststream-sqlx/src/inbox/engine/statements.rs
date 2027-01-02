@@ -30,6 +30,8 @@ pub struct Prepared {
     pub ack: Option<Stmt>,
     /// `retry()`, where it writes anything.
     pub retry: Option<Stmt>,
+    /// The release of a row no handler received, which takes its attempt back.
+    pub give_back: Option<Stmt>,
     /// `retry_after(d)`, with a `retry_after` field.
     pub retry_after: Option<Stmt>,
     /// `drop`.
@@ -131,6 +133,7 @@ impl Prepared {
             self.dead_letter_then,
             self.extend,
             self.stamp,
+            self.give_back,
             self.lock,
             self.unlock,
             self.take,

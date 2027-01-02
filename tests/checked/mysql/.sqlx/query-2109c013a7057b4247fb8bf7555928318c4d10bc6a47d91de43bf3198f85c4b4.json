@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE `checked_ledger` SET `locked_until` = NULL, `attempt` = `attempt` - 1 WHERE `id` = ? AND `locked_until` = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2109c013a7057b4247fb8bf7555928318c4d10bc6a47d91de43bf3198f85c4b4"
+}

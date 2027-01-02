@@ -20,6 +20,7 @@ The rows behind the head wait while it is in work or not yet due.
 A head that keeps failing holds its group back, so a FIFO table pairs with a [retry cap](../settlement/dead-letter.md) that moves such a row out of the group.
 In the [lease form](../forms/lease.md) a crash with a row in work holds its group until that row's lease runs out.
 `workers(n)` gives no parallelism inside a group, so one worker serves a FIFO subscription, and a batch of a FIFO group holds one row.
+A settlement brings the next row of the group at once, whatever the poll interval; a row another process settles is found at the [poll interval](../../architecture/queues/waking.md), or by a notification.
 Groups run side by side, each through a subscription of its own.
 FIFO groups serve the row lock and the lease forms.
 In the [advisory lock form](../forms/advisory.md) a key on the group's field keeps one row of the group in work, and `fifo = true` beside `advisory_lock` does not compile.

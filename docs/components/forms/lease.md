@@ -20,6 +20,9 @@ It is whole seconds, at least one, and a shorter one is rounded up.
 A lease runs out under a running handler only when its extensions stop: the database out of reach, the subscription closed, the broker shut down.
 The next claim then takes the row, and the late holder's settlement fails with [`SqlxBrokerError::LeaseLost`](api:ruststream_sqlx::SqlxBrokerError::LeaseLost).
 A delivery dropped unsettled releases its row at once; a settlement whose statement fails keeps the row until its lease runs out, as a crash does.
+A row that still waited in its subscription when it stopped also gets back the attempt its claim counted, and so does a row of a claim the stop cut short; a claim or a [`retry`](../tables/events.md) the service writes itself leaves that attempt spent.
+Deliveries the runtime took ahead of a free worker, as `by_key` and `threads(n)` do, keep the attempt spent.
+A killed process leaves the rows of its claims in flight leased, with an attempt no handler saw, until their leases run out.
 The claim counts the attempt, so a crash spends one too, and a delivery reports the [attempt](../context/attempt.md) as it stood before its claim.
 After the broker shuts down, a delivery in work keeps its lease and settles as before, and the lease is no longer extended.
 The crate computes the expiry on the host, so the form reads the host's [clock](../time/index.md): `locked_until` beside `clock = DatabaseClock` does not compile.

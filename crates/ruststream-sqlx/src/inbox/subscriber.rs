@@ -19,7 +19,7 @@ use tokio_util::sync::DropGuard;
 
 use super::batch::{self, BatchLane};
 use super::broker::Shared;
-use super::claims::{Claims, Flow, InWork, Settled, Spread};
+use super::claims::{Abandon, Claims, Flow, InWork, Settled, Spread};
 use super::database::QueueDatabase;
 use super::delivery::InboxDelivery;
 use super::engine::{self, Claimed, Claiming, Events, Leasing, Now};
@@ -58,15 +58,16 @@ const CLAIM_RETRY: Duration = Duration::from_secs(1);
 /// that run at once could break, and where a lease claim stamps its rows in a transaction, as on
 /// MySQL and MariaDB. On SQLite a lease claim takes a row for every worker the subscription has
 /// seen, and the rows past the free workers wait in the subscription for the next free worker.
-/// After a claim that filled its limit the next one runs at once;
-/// after one that found fewer rows it waits the poll interval, or until a publisher of the same
-/// broker writes a row of its table and group (a row the service writes through its own SQL or a
-/// handler's transaction waits for the interval). A write that lands while the subscription
-/// claims ends its next wait at once. In the advisory lock form a claim that took nothing and lost
-/// a row to another claim is followed by another at once, up to eight in a row, and where rows
-/// share a lock key (an advisory key that leaves out the id) a settlement of a single delivery ends
-/// the wait too. A failed claim reaches the stream as an error item and the next claim waits one
-/// second. After `shutdown` the stream ends.
+/// After a claim that filled its limit the next one runs at once; after one that found fewer rows
+/// it waits the poll interval, or until a publisher of the same broker writes a row of its table
+/// and group (a row the service writes through its own SQL or a handler's transaction waits for the
+/// interval). A write that lands while the subscription claims ends its next wait at once. In the
+/// advisory lock form a claim that took nothing and lost a row to another claim is followed by
+/// another at once, up to eight in a row. Where a settlement may free a row (a table whose groups
+/// keep their order, or an advisory key that leaves out the id), a settlement of a delivery of the
+/// subscription ends the wait too; a settlement by another process is found at the poll interval. A
+/// failed claim reaches the stream as an error item and the next claim waits one second. After
+/// `shutdown` the stream ends.
 ///
 /// In the row lock form a message in work holds one connection, and a batch one for all its
 /// messages. A batch's settlements take effect together, when the last of its deliveries
@@ -107,7 +108,7 @@ const CLAIM_RETRY: Duration = Duration::from_secs(1);
 /// it included. The claim first takes the group in its transaction with the guard its dialect
 /// builds, so subscriptions to one group on separate brokers keep the order too. A batch of such a
 /// table holds one row, and a handler mounted with `workers(n)` handles the group's rows one after
-/// another.
+/// another, each claimed as the one before it settles.
 ///
 /// # Examples
 ///
@@ -240,7 +241,8 @@ pub struct InboxSubscriber<DB: QueueDatabase, Row: Events<DB>, Mode = Plain> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wait {
     /// The poll interval, or a publish of the connection into the subscription's group, or less
-    /// where a woken claim owes a look sooner. Where rows share a lock key, also a settlement.
+    /// where a woken claim owes a look sooner. Where a settlement may free a row, also a
+    /// settlement.
     Interval,
     /// A second after a failed claim, whatever is published meanwhile: a persistent failure
     /// cannot spin the loop at the rate of the publishes.
@@ -299,6 +301,8 @@ pub(crate) struct ClaimBuffers<DB: QueueDatabase, Row: Events<DB>> {
     /// What only the advisory lock form keeps, made at its first claim: a subscription in another
     /// form carries the pointer alone.
     advised: Option<Box<Advised<DB, Row>>>,
+    /// The settlements counted when the claim started, where a settlement may free a row.
+    seen: usize,
     /// In the lease form's transactional mode, the transaction of each row's delivery, opened once
     /// the claim committed its leases; empty otherwise. Wrapped because a connection is not
     /// `Sync`, and only the subscriber's own `&mut` reaches it.
@@ -313,6 +317,7 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for ClaimBuffers<DB, Row> {
             rows: Vec::new(),
             ids: Row::Ids::default(),
             advised: None,
+            seen: 0,
             transactions: SyncWrapper::new(Vec::new()),
             sight: Sight::default(),
         }
@@ -336,18 +341,6 @@ impl<DB: QueueDatabase, Row: Events<DB>> ClaimBuffers<DB, Row> {
     fn lost(&self) -> bool {
         self.advised.as_deref().is_some_and(|advised| advised.lost)
     }
-
-    /// Notes the settlements counted when the claim started.
-    fn started_at(&mut self, seen: usize) {
-        if let Some(advised) = self.advised.as_deref_mut() {
-            advised.seen = seen;
-        }
-    }
-
-    /// The settlements counted when a single claim started, where rows share a lock key.
-    fn seen(&self) -> usize {
-        self.advised.as_deref().map_or(0, |advised| advised.seen)
-    }
 }
 
 impl<DB: QueueDatabase, Row: Events<DB>, Mode> fmt::Debug for InboxSubscriber<DB, Row, Mode> {
@@ -357,6 +350,13 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> fmt::Debug for InboxSubscriber<DB
             .field("table", &self.queue.table)
             .field("row", &self.queue.row)
             .finish_non_exhaustive()
+    }
+}
+
+/// A subscription that stops gives back the rows that waited for a worker.
+impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxSubscriber<DB, Row, Mode> {
+    fn drop(&mut self) {
+        self.ahead.drain(..).for_each(InboxDelivery::unseen);
     }
 }
 
@@ -404,14 +404,18 @@ where
         }
     }
 
-    /// Waits for what the last claim asked, then claims up to `limit` rows. `None` once the
-    /// broker is shut down.
-    pub(crate) async fn claim(
+    /// Waits for what the last claim asked, then claims up to `limit` rows in a slot of
+    /// `claims`, which keeps the claim should this future be dropped. `None` once the broker is
+    /// shut down.
+    pub(crate) async fn claim<Make, Fut>(
         &mut self,
+        claims: &mut Claims<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>,
         limit: usize,
-    ) -> Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>> {
-        // A single stream of the subscription may have left its count, long past by now.
-        self.skew.settled_past = None;
+    ) -> Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>>
+    where
+        Make: Fn(ClaimOne<DB, Row>, ClaimBuffers<DB, Row>) -> Fut,
+        Fut: Future<Output = OneClaimed<DB, Row>>,
+    {
         loop {
             match self.wait.take() {
                 Some(Wait::Interval) => match self.idle().await? {
@@ -431,7 +435,7 @@ where
                 return None;
             }
             self.claimed.sight = self.skew.sight();
-            let claimed = self.claim_once(limit).await;
+            let claimed = self.claim_once(claims, limit).await;
             if matches!(claimed, Ok((_, count)) if count < limit) {
                 self.skew.saw(self.claimed.sight);
             }
@@ -439,12 +443,18 @@ where
                 Ok((taken, 0)) => {
                     self.end_empty(taken).await;
                     if !self.flow.claims_again(self.claimed.lost()) {
-                        self.wait = Some(Wait::Interval);
+                        self.wait_for_the_interval(self.claimed.seen);
                     }
                 }
                 Ok((taken, count)) => {
                     self.flow.took();
-                    self.wait = (count < limit).then_some(Wait::Interval);
+                    if count < limit {
+                        self.wait_for_the_interval(self.claimed.seen);
+                    }
+                    // A batch's deliveries count in work, so their settlements are counted.
+                    if self.queue.settlement_frees_rows() {
+                        self.made = self.made.wrapping_add(count);
+                    }
                     return Some(Ok((taken, count)));
                 }
                 Err(error) => {
@@ -456,52 +466,105 @@ where
         }
     }
 
-    async fn claim_once(
+    /// Makes the next claim wait: for the interval or a publish, and, where a settlement may free
+    /// a row, for a settlement past `seen`, the count when the last claim started.
+    fn wait_for_the_interval(&mut self, seen: usize) {
+        self.skew.settled_past = self.queue.settlement_frees_rows().then_some(seen);
+        self.wait = Some(Wait::Interval);
+    }
+
+    /// The count a delivery of a batch settles in, where a settlement may free a row.
+    pub(super) fn batch_work(&self) -> Option<&'static Settled> {
+        self.queue.settlement_frees_rows().then_some(self.settled)
+    }
+
+    async fn claim_once<Make, Fut>(
         &mut self,
+        claims: &mut Claims<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>,
         limit: usize,
-    ) -> Result<(Taken<DB, Row>, usize), SqlxBrokerError> {
-        #[cfg(feature = "testing")]
-        if self.shared.harness.in_process() {
-            return self.claim_in_process(limit).await;
-        }
-        let taken = claim_rows(
-            &self.shared.pool,
-            self.queue,
-            self.holding,
+    ) -> Result<(Taken<DB, Row>, usize), SqlxBrokerError>
+    where
+        Make: Fn(ClaimOne<DB, Row>, ClaimBuffers<DB, Row>) -> Fut,
+        Fut: Future<Output = OneClaimed<DB, Row>>,
+    {
+        let one = ClaimOne {
             limit,
-            0,
-            Now::default(),
-            &mut self.claimed,
-        )
-        .await
-        .map_err(|(statement, source)| self.failed(statement, source))?;
+            sight: self.claimed.sight,
+            ..self.one(0)
+        };
+        claims.put_back(std::mem::take(&mut self.claimed));
+        let (claimed, buffers) = claim_in_place(claims, one).await;
+        self.claimed = buffers;
+        let taken = claimed.map_err(|(statement, source)| self.failed(statement, source))?;
         Ok((taken, self.claimed.rows.len()))
     }
 
-    /// The claim of an in-process connection: on the test's clock, off a paused one, and in the
-    /// harness's books.
-    #[cfg(feature = "testing")]
-    async fn claim_in_process(
-        &mut self,
-        limit: usize,
-    ) -> Result<(Taken<DB, Row>, usize), SqlxBrokerError> {
-        let pool = self.shared.pool.clone();
-        let queue = self.queue;
-        let holding = self.holding;
-        let now = self.shared.harness.now();
-        let mut buffers = std::mem::take(&mut self.claimed);
-        let (claimed, buffers) = off_clock(async move {
-            let claimed = claim_rows(&pool, queue, holding, limit, 0, now, &mut buffers).await;
-            (claimed, buffers)
-        })
-        .await
-        .unwrap_or_else(|| (Err(("BEGIN", cancelled())), ClaimBuffers::default()));
-        self.claimed = buffers;
-        let taken = claimed.map_err(|(statement, source)| self.failed(statement, source))?;
-        self.shared
-            .harness
-            .claimed(QueueAt::read(queue), self.claimed.rows.len());
-        Ok((taken, self.claimed.rows.len()))
+    /// The claims of a stream of this subscription. Dropped with one in flight, a claim of the
+    /// lease form, which commits the leases it writes, goes on in a task `shutdown` waits for,
+    /// and gives back the rows it took.
+    pub(crate) fn claims<Make, Fut>(
+        &self,
+        make: Make,
+    ) -> Claims<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>
+    where
+        Fut: Future<Output = OneClaimed<DB, Row>> + Send + 'static,
+    {
+        let Holding::Leases(book) = self.holding else {
+            return Claims::new(make, None);
+        };
+        let (queue, pool) = (self.queue, self.pool);
+        #[cfg(feature = "testing")]
+        let shared = Arc::clone(&self.shared);
+        let abandon: Abandon<Fut> = Box::new(move |mut claim, limit| {
+            #[cfg(feature = "testing")]
+            let shared = Arc::clone(&shared);
+            book.closing().finish(
+                async move {
+                    let Some(claim) = claim.as_mut().as_pin_mut() else {
+                        return;
+                    };
+                    let (claimed, mut buffers) = claim.await;
+                    match claimed {
+                        Ok(Taken::Leased(book, lease)) => {
+                            // The transactions of transactional mode end first: they hold nothing
+                            // a handler wrote.
+                            buffers.transactions.get_mut().clear();
+                            for claimed in buffers.rows.drain(..) {
+                                let delivery = InboxDelivery::<DB, Row, Mode>::leased(
+                                    claimed, book, lease, None, queue, pool,
+                                );
+                                #[cfg(feature = "testing")]
+                                let delivery = delivery.on(&shared);
+                                delivery.unseen();
+                            }
+                        }
+                        Ok(_) => {}
+                        Err((statement, error)) => tracing::warn!(
+                            target: "ruststream_sqlx",
+                            subscription = queue.name,
+                            table = queue.table,
+                            row = queue.row,
+                            statement,
+                            %error,
+                            "a claim cut short failed; rows it leased return once their leases \
+                             run out",
+                        ),
+                    }
+                },
+                move || {
+                    tracing::warn!(
+                        target: "ruststream_sqlx",
+                        subscription = queue.name,
+                        table = queue.table,
+                        row = queue.row,
+                        rows = limit,
+                        "a claim cut short did not end in time; up to that many rows stay leased \
+                         until their leases run out",
+                    );
+                },
+            );
+        });
+        Claims::new(make, Some(abandon))
     }
 
     /// The deliveries of the last claim, oldest first.
@@ -543,8 +606,8 @@ where
             beside: running,
             limit: self.flow.claim_limit(self.in_work()),
             sight: self.skew.sight(),
-            seen: if self.queue.shares_keys() {
-                self.settled.count()
+            seen: if self.queue.settlement_frees_rows() {
+                self.settled.frees()
             } else {
                 0
             },
@@ -597,9 +660,9 @@ where
                 if self.shared.is_closed() {
                     return None;
                 }
-                let in_work = self.in_work();
-                if self.flow.waits_for_a_settlement(0, in_work) {
-                    let seen = self.settled.count();
+                // Read before the deliveries in work, so a settlement in between ends the wait.
+                let seen = self.settled.frees();
+                if self.flow.waits_for_a_settlement(0, self.in_work()) {
                     tokio::select! {
                         () = self.settled.change(seen) => {}
                         () = self.shared.stopping.cancelled() => return None,
@@ -610,9 +673,9 @@ where
             let in_work = self.in_work();
             let (claimed, mut buffers) = if claims.running() == 0 && self.flow.wanted(in_work) == 1
             {
-                // One claim and nothing beside it, as a plain mount always claims: awaited in place,
-                // so it costs no slot.
-                claim_one(self.one(0), claims.buffers()).await
+                // One claim and nothing beside it, as a plain mount always claims. It runs in a
+                // slot all the same, which keeps it should the stream drop.
+                claim_in_place(claims, self.one(0)).await
             } else {
                 let Some(done) = poll_fn(|cx| self.turn(claims, cx)).await else {
                     continue;
@@ -621,7 +684,7 @@ where
             };
             match claimed {
                 Ok(taken) if buffers.rows.is_empty() => {
-                    let (lost, seen) = (buffers.lost(), buffers.seen());
+                    let (lost, seen) = (buffers.lost(), buffers.seen);
                     self.end_empty(taken).await;
                     self.skew.saw(buffers.sight);
                     claims.put_back(buffers);
@@ -629,8 +692,7 @@ where
                     if claims.running() > 0 {
                         self.flow.ended_beside(lost);
                     } else if !self.flow.claims_again(lost) {
-                        self.skew.settled_past = self.queue.shares_keys().then_some(seen);
-                        self.wait = Some(Wait::Interval);
+                        self.wait_for_the_interval(seen);
                     }
                 }
                 Ok(taken) => {
@@ -668,7 +730,9 @@ where
             {
                 // Each claim is polled once as it starts, so it takes its connection before the
                 // pool is read for the next one.
-                let started = claims.start(self.one(claims.running()));
+                let one = self.one(claims.running());
+                claims.limit = one.limit;
+                let started = claims.start(one);
                 if let Poll::Ready(done) = claims.poll_slot(started, cx) {
                     return Poll::Ready(Some(done));
                 }
@@ -750,12 +814,28 @@ where
         self,
     ) -> impl Stream<Item = Result<InboxDelivery<DB, Row, Mode>, SqlxBrokerError>> + Send + 'static
     {
-        let claims = Claims::new(claim_one::<DB, Row>);
+        let claims = self.claims(claim_one::<DB, Row>);
         futures::stream::unfold((self, claims), |(mut subscriber, mut claims)| async move {
             let next = subscriber.next_one(&mut claims).await?;
             Some((next, (subscriber, claims)))
         })
     }
+}
+
+/// Runs one claim alone, in a slot of `claims`, which keeps it should this future be dropped.
+async fn claim_in_place<DB, Row, Make, Fut>(
+    claims: &mut Claims<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>,
+    one: ClaimOne<DB, Row>,
+) -> OneClaimed<DB, Row>
+where
+    DB: QueueDatabase,
+    Row: Events<DB>,
+    Make: Fn(ClaimOne<DB, Row>, ClaimBuffers<DB, Row>) -> Fut,
+    Fut: Future<Output = OneClaimed<DB, Row>>,
+{
+    claims.limit = one.limit;
+    let slot = claims.start(one);
+    poll_fn(|cx| claims.poll_slot(slot, cx)).await
 }
 
 /// What a single claim runs with.
@@ -769,7 +849,7 @@ pub(crate) struct ClaimOne<DB: QueueDatabase, Row: Events<DB>> {
     limit: usize,
     /// Whether the claim reads the "now" it binds.
     sight: Sight,
-    /// The settlements counted as the claim starts, where rows share a lock key.
+    /// The settlements counted as the claim starts, where a settlement may free a row.
     seen: usize,
     /// The connection, where it runs in process.
     #[cfg(feature = "testing")]
@@ -780,7 +860,7 @@ pub(crate) struct ClaimOne<DB: QueueDatabase, Row: Events<DB>> {
 pub(crate) type OneClaimed<DB, Row> = (Result<Taken<DB, Row>, Failed>, ClaimBuffers<DB, Row>);
 
 /// Claims the rows `one` asks for, into `buffers` it owns while it runs, so several run at once.
-async fn claim_one<DB, Row>(
+pub(crate) async fn claim_one<DB, Row>(
     one: ClaimOne<DB, Row>,
     mut buffers: ClaimBuffers<DB, Row>,
 ) -> OneClaimed<DB, Row>
@@ -814,7 +894,7 @@ where
                 .harness
                 .claimed(QueueAt::read(queue), buffers.rows.len());
         }
-        buffers.started_at(seen);
+        buffers.seen = seen;
         return (claimed, buffers);
     }
     let claimed = claim_rows(
@@ -827,7 +907,7 @@ where
         &mut buffers,
     )
     .await;
-    buffers.started_at(seen);
+    buffers.seen = seen;
     (claimed, buffers)
 }
 
@@ -969,7 +1049,7 @@ where
     const DELIVERS_BATCHES: bool = !Mode::TRANSACTIONAL;
 
     fn stream(&mut self) -> impl Stream<Item = Result<Self::Message, Self::Error>> + Send + '_ {
-        let claims = Claims::new(claim_one::<DB, Row>);
+        let claims = self.claims(claim_one::<DB, Row>);
         futures::stream::unfold((self, claims), |(subscriber, mut claims)| async move {
             let next = subscriber.next_one(&mut claims).await?;
             Some((next, (subscriber, claims)))

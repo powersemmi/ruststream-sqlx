@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-sqlx"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "chrono",
  "dhat",
@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "ruststream-sqlx-bench"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "chrono",
  "futures",
@@ -1812,14 +1812,14 @@ dependencies = [
 
 [[package]]
 name = "ruststream-sqlx-dialect"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "ruststream-sqlx-macros"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "heck",
  "proc-macro2",

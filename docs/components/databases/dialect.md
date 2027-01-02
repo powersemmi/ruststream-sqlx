@@ -16,7 +16,7 @@ Its type is the broker's second type parameter, `SqlxBroker<Postgres, Cockroach>
 
 - `Dialect`: names, placeholders, the statement that opens a transaction at a table's level, the savepoint a [transactional](../transactions/index.md) handler's writes start after, and the statements every form runs to settle a row, move a dead letter, fetch rows and insert one;
 - [`RowLock`](api:ruststream_sqlx_dialect::RowLock): the row lock form and its claim;
-- [`Lease`](api:ruststream_sqlx_dialect::Lease): the lease form, its claim, the extension of a lease in work and the stamp of a row a claim only selected;
+- [`Lease`](api:ruststream_sqlx_dialect::Lease): the lease form, its claim, the extension of a lease in work, the stamp of a row a claim only selected and, optionally, the release that takes back the attempt of a row no handler received;
 - [`Advisory`](api:ruststream_sqlx_dialect::Advisory): the advisory lock form, its claim of candidates with their keys, the lock and the release of a key, and the take of a row whose key the session holds;
 - [`Opens<Level>`](api:ruststream_sqlx_dialect::Opens): an [isolation level](../transactions/isolation.md) or SQLite mode a table may declare;
 - `ByName<DB>`: [subscriptions by name](../subscriptions/names.md), the JSON headers and the times their rows hold.

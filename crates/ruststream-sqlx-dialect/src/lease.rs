@@ -7,6 +7,9 @@ use crate::statement::{ClaimShape, Statement, StatementError};
 /// The lease form of a dialect: the claim that writes a lease into each row it takes, the
 /// extension of a lease in work, and the stamp that leases a row a claim only selected.
 ///
+/// A dialect may also build [`give_back`](Self::give_back), the release that takes back the attempt
+/// of a row no handler received.
+///
 /// A table with a `#[field(locked_until)]` field takes its rows this way. A claim writes the
 /// lease's expiry ([`Param::Lease`](crate::Param::Lease)) into each row it takes, counts the
 /// attempt and commits, so the handler runs outside any transaction. It skips every row whose
@@ -372,6 +375,40 @@ pub trait Lease: Dialect {
     /// # }
     /// ```
     fn stamp(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError>;
+
+    /// The release of a claimed row no handler received: it frees the lease the delivery still
+    /// holds (`Param::Held`) and takes back the attempt the claim counted. `None`, the default,
+    /// releases such a row as a retry does, with the attempt spent.
+    ///
+    /// # Errors
+    ///
+    /// A [`StatementError`] when the table's description does not fit the statement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ruststream_sqlx_dialect::{Column, Form, Lease, Sqlite, TableSpec};
+    ///
+    /// let spec = TableSpec::new(
+    ///     "jobs",
+    ///     Column::new("id"),
+    ///     Form::Lease(Column::new("locked_until")),
+    /// )
+    /// .attempt(Column::new("attempt"));
+    /// let release = Sqlite.give_back(&spec)?.map(|statement| statement.sql().to_owned());
+    /// assert_eq!(
+    ///     release.as_deref(),
+    ///     Some(
+    ///         "UPDATE `jobs` SET `locked_until` = NULL, `attempt` = `attempt` - 1 WHERE `id` = ? \
+    ///          AND `locked_until` = ?"
+    ///     ),
+    /// );
+    /// # Ok::<(), ruststream_sqlx_dialect::StatementError>(())
+    /// ```
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        let _ = spec;
+        Ok(None)
+    }
 
     /// Whether the lease claim writes the lease itself. A dialect whose lease claim only selects
     /// the rows answers `false`, and the claim's transaction then runs [`stamp`](Self::stamp) for

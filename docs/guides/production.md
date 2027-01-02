@@ -46,6 +46,7 @@ In a table with [FIFO groups](ordering.md) the same index keeps the claim's read
 [`checked, db = postgres`](../components/tables/checked.md) hands every statement the struct determines to sqlx's compile-time check: the claim, the settlements, the dead letter of a group and the insert.
 A column the struct names and the table lacks fails the build.
 The build checks against `DATABASE_URL`, or against the `.sqlx` data that `cargo sqlx prepare` writes, committed beside the crate; `cargo sqlx prepare --check` in CI fails a build whose data is stale.
+Prepare the data again after an update of `ruststream-sqlx` too: its statements may have changed, and a build from the old data fails.
 The subscription runs the same statements it runs without `checked`, so a message costs the same.
 The check is the derive's: a table described by hand keeps the startup check alone.
 

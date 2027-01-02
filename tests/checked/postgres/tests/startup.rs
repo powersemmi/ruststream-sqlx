@@ -14,7 +14,7 @@ use std::path::Path;
 
 use ruststream::{Broker, ConnectedBroker, SubscriptionSource};
 use ruststream_sqlx::{InboxQueue, SqlxBroker};
-use ruststream_sqlx_checked_postgres::{Email, Entry, Order, Reminder, SendEmail, Webhook};
+use ruststream_sqlx_checked_postgres::{Email, Entry, Order, Parcel, Reminder, SendEmail, Webhook};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 
@@ -91,6 +91,9 @@ async fn the_broker_prepares_at_startup_the_texts_the_derive_checked() {
     let entry = InboxQueue::<Entry>::new("ledger")
         .subscribe(&connected)
         .await;
+    let parcel = InboxQueue::<Parcel>::new("parcels")
+        .subscribe(&connected)
+        .await;
     let webhook = InboxQueue::<Webhook>::new("hooks")
         .subscribe(&connected)
         .await;
@@ -98,7 +101,7 @@ async fn the_broker_prepares_at_startup_the_texts_the_derive_checked() {
         .subscribe(&connected)
         .await;
     assert!(send.is_ok() && email.is_ok() && reminder.is_ok());
-    assert!(entry.is_ok() && webhook.is_ok() && order.is_ok());
+    assert!(entry.is_ok() && parcel.is_ok() && webhook.is_ok() && order.is_ok());
     let prepared: Vec<String> =
         sqlx::query_scalar("SELECT statement FROM pg_prepared_statements WHERE NOT from_sql")
             .fetch_all(&pool)
@@ -120,7 +123,7 @@ async fn the_broker_prepares_at_startup_the_texts_the_derive_checked() {
         unchecked.is_empty(),
         "prepared at startup, not checked: {unchecked:#?}"
     );
-    drop((send, email, reminder, entry, webhook, order));
+    drop((send, email, reminder, entry, parcel, webhook, order));
     connected.shutdown().await.expect("the broker stops");
     pool.close().await;
     sqlx::raw_sql(AssertSqlSafe(format!(

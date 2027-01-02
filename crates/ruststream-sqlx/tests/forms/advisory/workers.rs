@@ -9,6 +9,7 @@
     feature = "testing"
 ))]
 
+use std::future::poll_fn;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use futures::StreamExt;
 use ruststream::prelude::*;
 use ruststream::testing::TestApp;
 use ruststream::{
-    BatchSubscriber, Broker, ConnectedBroker, IncomingMessage, OutgoingMessage, PublishPolicy,
-    Settle, Subscriber, SubscriptionSource,
+    BatchSlot, BatchStream, BatchSubscriber, Broker, ConnectedBroker, IncomingMessage,
+    OutgoingMessage, PublishPolicy, Settle, Subscriber, SubscriptionSource,
 };
 use ruststream_sqlx::{Inbox, InboxQueue, Insert, Publish, QueueDatabase, Repository, SqlxBroker};
 use sqlx::FromRow;
@@ -55,6 +56,26 @@ struct Barred {
     payload: Vec<u8>,
 }
 
+/// A job whose service's unlock takes a while, as a slow server's would.
+#[derive(Debug, Inbox, FromRow)]
+#[inbox(
+    table = "plain_jobs",
+    advisory_lock = "order-{tenant}",
+    custom(lock, unlock)
+)]
+struct SlowToUnlock {
+    #[field(id, generated)]
+    id: i64,
+    #[field(attempt, generated)]
+    attempt: i16,
+    tenant: String,
+    #[field(payload)]
+    payload: Vec<u8>,
+}
+
+/// How long the unlock of [`SlowToUnlock`] takes: longer than the claim a drop would wake.
+const UNLOCKING: Duration = Duration::from_millis(300);
+
 #[cfg(feature = "postgres")]
 mod on_postgres {
     use std::future::{Future, ready};
@@ -62,7 +83,26 @@ mod on_postgres {
     use ruststream_sqlx::{Lock, Unlock};
     use sqlx::{PgConnection, Postgres};
 
-    use super::Barred;
+    use super::{Barred, SlowToUnlock, UNLOCKING};
+
+    impl Lock<Postgres> for SlowToUnlock {
+        async fn lock(conn: &mut PgConnection, key: &str) -> Result<bool, sqlx::Error> {
+            sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtext($1))")
+                .bind(key)
+                .fetch_one(conn)
+                .await
+        }
+    }
+
+    impl Unlock<Postgres> for SlowToUnlock {
+        async fn unlock(conn: &mut PgConnection, key: &str) -> Result<bool, sqlx::Error> {
+            tokio::time::sleep(UNLOCKING).await;
+            sqlx::query_scalar("SELECT pg_advisory_unlock(hashtext($1))")
+                .bind(key)
+                .fetch_one(conn)
+                .await
+        }
+    }
 
     impl Lock<Postgres> for Barred {
         async fn lock(conn: &mut PgConnection, key: &str) -> Result<bool, sqlx::Error> {
@@ -91,7 +131,28 @@ mod on_mysql {
     use ruststream_sqlx::{Lock, Unlock};
     use sqlx::{MySql, MySqlConnection};
 
-    use super::Barred;
+    use super::{Barred, SlowToUnlock, UNLOCKING};
+
+    impl Lock<MySql> for SlowToUnlock {
+        async fn lock(conn: &mut MySqlConnection, key: &str) -> Result<bool, sqlx::Error> {
+            let taken: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK(?, 0)")
+                .bind(key)
+                .fetch_one(conn)
+                .await?;
+            Ok(taken == Some(1))
+        }
+    }
+
+    impl Unlock<MySql> for SlowToUnlock {
+        async fn unlock(conn: &mut MySqlConnection, key: &str) -> Result<bool, sqlx::Error> {
+            tokio::time::sleep(UNLOCKING).await;
+            let released: Option<i64> = sqlx::query_scalar("SELECT RELEASE_LOCK(?)")
+                .bind(key)
+                .fetch_one(conn)
+                .await?;
+            Ok(released == Some(1))
+        }
+    }
 
     impl Lock<MySql> for Barred {
         async fn lock(conn: &mut MySqlConnection, key: &str) -> Result<bool, sqlx::Error> {
@@ -175,6 +236,45 @@ crate::live::advisory_stands! {
                 .expect("the claim");
             assert_eq!(second.payload(), b"second");
             second.ack().await.expect("the row settles");
+        }
+        drop(subscriber);
+        connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+
+    // A batch takes one row of a key, and its settlement brings the next one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_batch_settlement_brings_the_next_row_of_its_group() {
+        let Some(db) = database().await else { return };
+        db.plain(&[b"first".as_slice(), b"second".as_slice()]).await;
+        let connected = SqlxBroker::new(db.pool.clone())
+            .poll_interval(AN_HOUR)
+            .connect()
+            .await
+            .expect("the broker connects");
+        let mut subscriber = InboxQueue::<Grouped>::new("order")
+            .subscribe(&connected)
+            .await
+            .expect("the subscription opens");
+        {
+            let mut batches = pin!(subscriber.batches(nonzero!(4_usize)));
+            let mut slot = <Vec<_> as BatchSlot>::with_capacity(nonzero!(4_usize));
+            let mut payloads = Vec::new();
+            while payloads.len() < 2 {
+                tokio::time::timeout(
+                    CLAIMED,
+                    poll_fn(|cx| batches.as_mut().poll_fill(cx, &mut slot)),
+                )
+                .await
+                .expect("the settlement brings the next row of the group")
+                .expect("the stream goes on")
+                .expect("the claim");
+                while let Some(delivery) = slot.pop() {
+                    payloads.push(delivery.payload().to_vec());
+                    delivery.ack().await.expect("the row settles");
+                }
+            }
+            assert_eq!(payloads, [b"first".to_vec(), b"second".to_vec()]);
         }
         drop(subscriber);
         connected.shutdown().await.expect("the broker shuts down");
@@ -699,5 +799,50 @@ mod lost_beside_another_claim {
         drop(subscriber);
         connected.shutdown().await.expect("the broker shuts down");
         db.finish().await;
+    }
+}
+
+/// A delivery dropped unsettled, on a server whose session must unlock its key first.
+mod dropped_unsettled {
+    use super::*;
+
+    crate::live::advisory_server_stands! {
+        // The key goes only once the dropped delivery's session has unlocked it, and the claim that
+        // follows the drop must come after that.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_dropped_delivery_brings_its_row_once_its_key_is_free() {
+            let Some(db) = database().await else { return };
+            db.plain(&[b"first".as_slice(), b"second".as_slice()]).await;
+            let connected = SqlxBroker::new(db.pool.clone())
+                .poll_interval(AN_HOUR)
+                .connect()
+                .await
+                .expect("the broker connects");
+            let mut subscriber = InboxQueue::<SlowToUnlock>::new("order")
+                .subscribe(&connected)
+                .await
+                .expect("the subscription opens");
+            {
+                let mut deliveries = pin!(subscriber.stream());
+                let first = tokio::time::timeout(CLAIMED, deliveries.next())
+                    .await
+                    .expect("the first row is claimed")
+                    .expect("the stream goes on")
+                    .expect("the claim");
+                let held = tokio::time::timeout(MOMENT, deliveries.next()).await;
+                assert!(held.is_err(), "a row came while its group's key was held");
+                drop(first);
+                let again = tokio::time::timeout(CLAIMED, deliveries.next())
+                    .await
+                    .expect("the dropped delivery's row comes again")
+                    .expect("the stream goes on")
+                    .expect("the claim");
+                assert_eq!(again.payload(), b"first");
+                again.ack().await.expect("the row settles");
+            }
+            drop(subscriber);
+            connected.shutdown().await.expect("the broker shuts down");
+            db.finish().await;
+        }
     }
 }

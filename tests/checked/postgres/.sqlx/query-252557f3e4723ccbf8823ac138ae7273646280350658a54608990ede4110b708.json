@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH __claimed AS (SELECT \"id\", \"attempt\", \"locked_until\", \"payload\" FROM \"checked_parcels\" WHERE (\"locked_until\" IS NULL OR \"locked_until\" <= $1) ORDER BY \"id\" LIMIT $2 FOR UPDATE SKIP LOCKED), __stamped AS (UPDATE \"checked_parcels\" AS __row SET \"locked_until\" = $3, \"attempt\" = __row.\"attempt\" + 1 FROM __claimed WHERE __row.\"id\" = __claimed.\"id\") SELECT * FROM __claimed ORDER BY \"id\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "checked_parcels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checked_parcels",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "locked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "checked_parcels",
+            "name": "locked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "payload",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "checked_parcels",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "252557f3e4723ccbf8823ac138ae7273646280350658a54608990ede4110b708"
+}

@@ -23,8 +23,6 @@ pub(crate) struct Advised<DB: QueueDatabase, Row: Events<DB>> {
     /// Whether the last claim lost a candidate to another claim: its row was gone by the take, or
     /// its key was locked since the select, which leaves out the keys held then.
     pub(crate) lost: bool,
-    /// The subscription's settlements counted when a single claim started.
-    pub(crate) seen: usize,
 }
 
 impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
@@ -34,7 +32,6 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
             candidates: Candidates::default(),
             passed: Vec::new(),
             lost: false,
-            seen: 0,
         }
     }
 }

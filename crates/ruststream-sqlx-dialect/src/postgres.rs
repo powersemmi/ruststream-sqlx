@@ -354,4 +354,8 @@ impl Lease for Postgres {
     fn stamp(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> {
         self.stamp_statement(spec)
     }
+
+    fn give_back(&self, spec: &TableSpec<'_>) -> Result<Option<Statement>, StatementError> {
+        self.give_back_statement(spec)
+    }
 }

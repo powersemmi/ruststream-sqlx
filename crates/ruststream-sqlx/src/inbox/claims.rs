@@ -176,6 +176,9 @@ pub(crate) struct Settled {
     /// The settlements, shifted past [`WAITING`], which a stream sets while it waits: a settlement
     /// pays one atomic add, and a notify only when a stream waits.
     count: AtomicUsize,
+    /// The rows that came free after their deliveries were counted: those of deliveries dropped
+    /// unsettled, whose release ends later.
+    freed: AtomicUsize,
     wake: Notify,
 }
 
@@ -185,7 +188,14 @@ impl Settled {
         self.count.load(Ordering::Acquire) >> 1
     }
 
-    /// Waits until the count is past `seen`.
+    /// The settlements and the later releases so far: what may have freed a row. Both only grow,
+    /// so a change of either shows.
+    pub(crate) fn frees(&self) -> usize {
+        self.count()
+            .wrapping_add(self.freed.load(Ordering::Acquire))
+    }
+
+    /// Waits until [`frees`](Self::frees) is past `seen`.
     ///
     /// # Cancel safety
     ///
@@ -193,13 +203,23 @@ impl Settled {
     /// wait early, which then looks at the count again.
     pub(crate) async fn change(&self, seen: usize) {
         let _waiting = Waiting::mark(self);
-        while self.count() == seen {
+        while self.frees() == seen {
             self.wake.notified().await;
         }
     }
 
     fn settle(&self) {
         if self.count.fetch_add(2, Ordering::AcqRel) & WAITING != 0 {
+            self.wake.notify_one();
+        }
+    }
+
+    /// Notes that the row of a delivery counted before came free.
+    fn free(&self) {
+        self.freed.fetch_add(1, Ordering::AcqRel);
+        // A write of the count rather than a load: either it finds the mark of a stream that
+        // waits, or that stream's mark comes after it and the stream then reads the row freed.
+        if self.count.fetch_add(0, Ordering::AcqRel) & WAITING != 0 {
             self.wake.notify_one();
         }
     }
@@ -230,6 +250,12 @@ impl InWork {
     pub(crate) const fn new(settled: &'static Settled) -> Self {
         Self(settled)
     }
+
+    /// Counts a delivery dropped unsettled: its worker is free at once, and its row once the
+    /// returned value drops.
+    pub(crate) fn releasing(self) -> Releasing {
+        Releasing(self.0)
+    }
 }
 
 impl Drop for InWork {
@@ -238,8 +264,22 @@ impl Drop for InWork {
     }
 }
 
+/// The release of a delivery dropped unsettled, which left the deliveries in work already: dropped
+/// when its row is free, it ends the wait of a stream whose claim found the row held.
+#[derive(Debug)]
+pub(crate) struct Releasing(&'static Settled);
+
+impl Drop for Releasing {
+    fn drop(&mut self) {
+        self.0.free();
+    }
+}
+
 /// A slot a claim runs in: boxed once, its storage reused by every claim after.
-type Slot<Fut> = Pin<Box<Option<Fut>>>;
+pub(crate) type Slot<Fut> = Pin<Box<Option<Fut>>>;
+
+/// What takes over a claim still in flight when its [`Claims`] drop, beside the rows it takes.
+pub(crate) type Abandon<Fut> = Box<dyn FnMut(Slot<Fut>, usize) + Send>;
 
 /// The claims of a subscription in flight, each in a slot of its own, polled together on the
 /// subscription's task.
@@ -253,31 +293,29 @@ pub(crate) struct Claims<Args, Buffers, Make, Fut> {
     slots: Vec<Slot<Fut>>,
     idle: Vec<Buffers>,
     running: usize,
+    /// The rows the last claim started takes: a claim takes several only where it runs alone.
+    pub(crate) limit: usize,
+    /// Boxed once per stream, and called only for a claim its stream leaves in flight.
+    abandon: Option<Abandon<Fut>>,
 }
 
 impl<Args, Buffers, Make, Fut> Claims<Args, Buffers, Make, Fut> {
     /// No claims yet; each one runs the future `make` builds from its arguments and buffers.
-    pub(crate) const fn new(make: Make) -> Self {
+    pub(crate) const fn new(make: Make, abandon: Option<Abandon<Fut>>) -> Self {
         Self {
             make,
             _args: PhantomData,
             slots: Vec::new(),
             idle: Vec::new(),
             running: 0,
+            limit: 0,
+            abandon,
         }
     }
 
     /// The claims in flight.
     pub(crate) const fn running(&self) -> usize {
         self.running
-    }
-
-    /// Buffers for a claim run outside the slots: idle ones, or new ones.
-    pub(crate) fn buffers(&mut self) -> Buffers
-    where
-        Buffers: Default,
-    {
-        self.idle.pop().unwrap_or_default()
     }
 
     /// Buffers a claim handed back, for the next one.
@@ -288,6 +326,19 @@ impl<Args, Buffers, Make, Fut> Claims<Args, Buffers, Make, Fut> {
     #[cfg(test)]
     fn slots(&self) -> usize {
         self.slots.len()
+    }
+}
+
+impl<Args, Buffers, Make, Fut> Drop for Claims<Args, Buffers, Make, Fut> {
+    fn drop(&mut self) {
+        if self.running == 0 {
+            return;
+        }
+        if let Some(abandon) = self.abandon.as_mut() {
+            for slot in self.slots.drain(..).filter(|slot| slot.is_some()) {
+                abandon(slot, self.limit);
+            }
+        }
     }
 }
 
@@ -557,12 +608,32 @@ mod tests {
         settled.change(0).await;
     }
 
+    #[tokio::test]
+    async fn a_dropped_delivery_frees_its_worker_first_and_its_row_once_released() {
+        let settled: &'static Settled = Box::leak(Box::default());
+        let releasing = InWork::new(settled).releasing();
+        assert_eq!(settled.count(), 1, "the worker is free at once");
+        // A claim that starts now finds the row held, and waits past what it saw.
+        let seen = settled.frees();
+        let mut wait = pin!(settled.change(seen));
+        assert!(futures::poll!(wait.as_mut()).is_pending());
+        drop(releasing);
+        assert!(
+            futures::poll!(wait.as_mut()).is_ready(),
+            "the release ends the wait"
+        );
+        assert_eq!(settled.count(), 1, "the delivery counts once");
+    }
+
     #[test]
     fn a_slot_is_reused_by_the_next_claim() {
-        let mut claims = Claims::<(), Vec<u8>, _, _>::new(|(): (), mut buffer: Vec<u8>| {
-            buffer.push(1);
-            ready(buffer)
-        });
+        let mut claims = Claims::<(), Vec<u8>, _, _>::new(
+            |(): (), mut buffer: Vec<u8>| {
+                buffer.push(1);
+                ready(buffer)
+            },
+            None,
+        );
         futures::executor::block_on(async {
             for round in 1..=3 {
                 let started = claims.start(());

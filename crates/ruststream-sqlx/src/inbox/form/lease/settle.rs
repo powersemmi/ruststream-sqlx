@@ -8,15 +8,19 @@ use std::sync::Arc;
 use ruststream::AckError;
 use sqlx::Pool;
 use tokio::runtime::Handle;
+use tokio::time::timeout;
 
 use super::{LeaseBook, Slot};
 use crate::home;
 #[cfg(feature = "testing")]
 use crate::inbox::broker::Shared;
+#[cfg(feature = "testing")]
+use crate::inbox::claims::Releasing;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::delivery::settle::{Step, run_step};
-use crate::inbox::engine::{Events, Now, Settled, Settling};
+use crate::inbox::engine::{self, Events, Now, Settled, Settling};
 use crate::inbox::error::SqlxBrokerError;
+use crate::inbox::form::advisory::session::CLOSE_TIMEOUT;
 use crate::inbox::queue::Queue;
 #[cfg(feature = "testing")]
 use crate::inbox::testing::{QueueAt, off_clock};
@@ -92,21 +96,46 @@ where
     settled
 }
 
+/// Why a lease delivery was dropped unsettled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsettled {
+    /// It was handed out of the stream, and its attempt stays spent.
+    Received,
+    /// It waited in the subscription, so no handler saw it: its attempt goes back.
+    Unseen,
+}
+
 /// Releases the row of the lease delivery in `slot`, dropped unsettled, while it still holds the
-/// delivery's lease, so the row returns to the queue at once. `true` when the release took effect.
+/// delivery's lease, so the row returns to the queue at once. It gives up past the limit of a
+/// close, so a database that does not answer holds no `shutdown`. `true` when the release took
+/// effect.
 pub(crate) async fn release<DB, Row>(
     book: &'static LeaseBook<DB, Row>,
     slot: Slot,
     queue: &'static Queue,
     id: Row::Id,
     now: Now,
+    unsettled: Unsettled,
 ) -> bool
 where
     DB: QueueDatabase,
     Row: Events<DB>,
 {
     let cx = Settling { queue, now };
-    match settle_leased::<DB, Row>(book, slot, &cx, &id, Step::Retry).await {
+    let released = async {
+        if unsettled == Unsettled::Received || queue.prepared.give_back.is_none() {
+            return settle_leased::<DB, Row>(book, slot, &cx, &id, Step::Retry).await;
+        }
+        let Ok(held) = book.settling(slot).await else {
+            return Ok(Settled::Lost);
+        };
+        let mut conn = home::acquire(book.pool(), book.runtime()).await?;
+        engine::give_back::<DB, Row>(&mut conn, &cx, &id, &held).await
+    };
+    let released = timeout(CLOSE_TIMEOUT, released)
+        .await
+        .unwrap_or_else(|elapsed| Err(sqlx::Error::Io(elapsed.into())));
+    match released {
         Ok(settled) => settled == Settled::Written,
         Err(error) => {
             tracing::warn!(
@@ -133,6 +162,8 @@ pub(crate) fn release_in_process<DB, Row>(
     slot: Slot,
     queue: &'static Queue,
     id: Row::Id,
+    unsettled: Unsettled,
+    releasing: Option<Releasing>,
 ) where
     DB: QueueDatabase,
     Row: Events<DB>,
@@ -141,9 +172,13 @@ pub(crate) fn release_in_process<DB, Row>(
     // before its task resumes, so a claim may take the row and its handler settle it in between,
     // and the books would count the dropped delivery after the redelivery is done.
     connection.harness.returned(QueueAt::read(queue));
+    // `shutdown` waits for the release.
+    let counted = book.closing().count();
     drop(book.runtime().spawn(async move {
+        let _counted = counted;
+        let _releasing = releasing;
         let now = connection.harness.now();
-        let released = off_clock(release::<DB, Row>(book, slot, queue, id, now))
+        let released = off_clock(release::<DB, Row>(book, slot, queue, id, now, unsettled))
             .await
             .unwrap_or(false);
         if !released {

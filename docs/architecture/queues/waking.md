@@ -43,10 +43,12 @@ wake-up costs a publish one atomic operation per subscription it wakes, and a su
 per message. A row the service writes itself, with its own SQL or through a handler's `Tx`, wakes
 nobody: it waits for the poll interval, or for a notification.
 
-Where rows share an advisory lock key, a settlement ends the wait too. One row of a key is in work
-at a time, so a claim for a free worker may find nothing while the key is held, and the settlement
-that frees the key brings the next row at once. A claim that lost its row to another claim is
-repeated at once, up to eight times in a row. A batch subscription waits for the interval.
+In a table whose groups keep their order, and where rows share an advisory lock key, a settlement
+ends the wait too. One row of such a group or key is in work at a time, so a claim for a free worker
+or for a batch may find nothing while it is held, and the settlement that frees it brings the next
+row at once. A delivery dropped unsettled counts once its row is released. A row another process
+settles is found at the poll interval, or by a notification. In the advisory lock form, a claim that
+lost its row to another claim is repeated at once, up to eight times in a row.
 
 ## A database clock that is ahead
 

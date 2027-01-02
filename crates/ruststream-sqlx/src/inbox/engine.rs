@@ -36,7 +36,7 @@ pub(crate) use helpers::{
     arguments, attempt_in, bind_arguments, first_header, later, lease, micros, no_lease, now,
     unbound, unprepared,
 };
-pub(crate) use settle::{ack, dead_letter, discard, extend, retry, retry_after};
+pub(crate) use settle::{ack, dead_letter, discard, extend, give_back, retry, retry_after};
 pub use statements::{Prepared, Savepoint, Stmt};
 pub(crate) use statements::{intern, intern_name};
 pub use values::Values;

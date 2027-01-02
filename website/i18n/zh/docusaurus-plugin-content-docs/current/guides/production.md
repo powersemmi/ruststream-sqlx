@@ -41,7 +41,7 @@ import TabItem from '@theme/TabItem';
 </TabItem>
 </Tabs>
 
-[`checked, db = postgres`](../components/tables/checked.md) 把结构体确定的每条语句交给 sqlx 的编译期检查：领取、各种结算、组的死信转移和插入。结构体指名而表中缺少的列会让构建失败。构建对照 `DATABASE_URL` 检查，或者对照 `cargo sqlx prepare` 写出、与 crate 一起提交的 `.sqlx` 数据检查；CI 中的 `cargo sqlx prepare --check` 会让数据过期的构建失败。订阅执行的语句与没有 `checked` 时相同，所以每条消息的开销也相同。这项检查属于派生宏：手写描述的表只有启动检查。
+[`checked, db = postgres`](../components/tables/checked.md) 把结构体确定的每条语句交给 sqlx 的编译期检查：领取、各种结算、组的死信转移和插入。结构体指名而表中缺少的列会让构建失败。构建对照 `DATABASE_URL` 检查，或者对照 `cargo sqlx prepare` 写出、与 crate 一起提交的 `.sqlx` 数据检查；CI 中的 `cargo sqlx prepare --check` 会让数据过期的构建失败。升级 `ruststream-sqlx` 之后也要重新执行 `cargo sqlx prepare`：它的语句可能有变化，沿用旧数据时构建会失败。订阅执行的语句与没有 `checked` 时相同，所以每条消息的开销也相同。这项检查属于派生宏：手写描述的表只有启动检查。
 
 每个订阅还会[在启动时预备它的语句](../components/broker/startup.md)。数据库缺少的表或列会让服务以 `SqlxBrokerError::Schema` 停止，错误中写明订阅、表和语句。声明了上限却没有死信的挂载，或者反过来，也会让服务停止。所以 `on_startup` 在订阅打开之前运行迁移，这些检查看到的就是这个版本所读取的表结构。
 

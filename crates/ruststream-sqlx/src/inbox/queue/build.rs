@@ -4,12 +4,12 @@
 
 use ruststream::RetryDeclaration;
 use ruststream_sqlx_dialect::{
-    ClaimShape, Dialect, Role, Statement, StatementError, TableName, TableSpec,
+    ClaimShape, Dialect, Lease, Role, Statement, StatementError, TableName, TableSpec,
 };
 
 use super::description::Description;
 use crate::inbox::FormDialect;
-use crate::inbox::engine::{Prepared, Stmt, intern};
+use crate::inbox::engine::{Prepared, Shape, Stmt, intern};
 use crate::inbox::error::SqlxBrokerError;
 
 /// The statements a subscription to the table `description` reads runs, built by the dialect
@@ -44,11 +44,6 @@ pub(super) fn build(
         .then(|| dialect.ack(&spec))
         .transpose()
         .map_err(refused)?;
-    let retry = if shape.custom_retry {
-        None
-    } else {
-        dialect.retry(&spec).map_err(refused)?
-    };
     let retry_after = (!shape.custom_retry_after && spec.column(Role::RetryAfter).is_some())
         .then(|| dialect.retry_after(&spec))
         .transpose()
@@ -100,6 +95,7 @@ pub(super) fn build(
     // A claim of the service's own, or one the dialect only selects with, leaves each row to a
     // stamp of the crate's inside the claim's transaction.
     let stamps = lease.is_some_and(|lease| shape.custom_claim || !lease.claim_writes_lease());
+    let (retry, give_back) = releases(dialect, lease, &spec, shape).map_err(refused)?;
     let extend = lease
         .filter(|_| !shape.custom_extend)
         .map(|lease| lease.extend(&spec))
@@ -117,6 +113,7 @@ pub(super) fn build(
         fetch: fetch.as_ref().map(intern),
         ack: ack.as_ref().map(intern),
         retry: retry.as_ref().map(intern),
+        give_back: give_back.as_ref().map(intern),
         retry_after: retry_after.as_ref().map(intern),
         discard: discard.as_ref().map(intern),
         dead_letter: dead_letter.as_ref().map(intern),
@@ -131,6 +128,25 @@ pub(super) fn build(
         // The mode's own texts, which `open` sets for the subscription's mode.
         ..Prepared::default()
     })
+}
+
+/// The release of a delivery for another attempt at once, and the one that takes back the attempt
+/// of a row no handler received. Only the crate's own claim is known to count that attempt, and a
+/// release the service wrote itself runs as written.
+fn releases(
+    dialect: &dyn Dialect,
+    lease: Option<&dyn Lease>,
+    spec: &TableSpec<'_>,
+    shape: Shape,
+) -> Result<(Option<Statement>, Option<Statement>), StatementError> {
+    if shape.custom_retry {
+        return Ok((None, None));
+    }
+    let give_back = match lease {
+        Some(lease) if !shape.custom_claim => lease.give_back(spec)?,
+        _ => None,
+    };
+    Ok((dialect.retry(spec)?, give_back))
 }
 
 /// The question about the database's clock, for a table that has a time its rows come due at.
@@ -211,7 +227,7 @@ mod tests {
 
         use ruststream::RetryDeclaration;
         use ruststream_sqlx_dialect::{
-            Advisory, ClaimShape, Column, Form, Param, Postgres, StatementError, TableSpec,
+            Advisory, ClaimShape, Column, Form, Param, Postgres, Sqlite, StatementError, TableSpec,
         };
 
         use crate::inbox::FormDialect;
@@ -383,6 +399,44 @@ mod tests {
                 ),
                 "{refused:?}"
             );
+        }
+
+        // Taking an attempt back is right only after the crate's own claim, and a release the
+        // service wrote itself runs as written.
+        #[test]
+        fn an_unseen_row_gets_its_attempt_back_after_the_crates_claim_alone()
+        -> Result<(), SqlxBrokerError> {
+            let form = FormDialect::Lease(Arc::new(Sqlite));
+            let fail = |reason: String| SqlxBrokerError::Declaration {
+                subscription: "jobs".to_owned(),
+                table: "jobs".to_owned(),
+                row: "Job",
+                reason,
+            };
+            let counted = LEASED.attempt(Column::new("attempt"));
+            let gives_back = |spec, shape| {
+                let built = build(
+                    &form,
+                    &RetryDeclaration::new(),
+                    &described(spec, shape, ClaimShape::Rows),
+                    &fail,
+                )?;
+                Ok::<_, SqlxBrokerError>(built.give_back.is_some())
+            };
+            assert!(gives_back(&counted, Shape::default())?);
+            assert!(!gives_back(&LEASED, Shape::default())?);
+            let own_claim = Shape {
+                custom_claim: true,
+                custom_fetch: true,
+                ..Shape::default()
+            };
+            assert!(!gives_back(&counted, own_claim)?);
+            let own_retry = Shape {
+                custom_retry: true,
+                ..Shape::default()
+            };
+            assert!(!gives_back(&counted, own_retry)?);
+            Ok(())
         }
 
         #[test]

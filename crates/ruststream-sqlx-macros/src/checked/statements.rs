@@ -68,6 +68,7 @@ pub(super) enum Event {
     DeadLetter,
     Extend,
     Stamp,
+    GiveBack,
     Lock,
     Unlock,
     Take,
@@ -77,10 +78,10 @@ pub(super) enum Event {
 /// The statements a subscription to `spec` prepares at startup that the struct determines, as
 /// the broker builds them: the claim (and the claim by role a by-name subscription runs, for a
 /// struct that leaves every event to the crate), the guard of a FIFO group, the fetch, the
-/// settlements, the dead letter of a group, the lease's extension and stamp, the advisory lock
-/// form's lock, unlock and take, and the insert. A statement the service writes itself is left
-/// out; a dead-letter table is named where the struct is mounted, so its move is left to the
-/// startup check.
+/// settlements, the dead letter of a group, the lease's extension and stamp, the release of a
+/// leased row no handler received, the advisory lock form's lock, unlock and take, and the insert.
+/// A statement the service writes itself is left out; a dead-letter table is named where the struct
+/// is mounted, so its move is left to the startup check.
 pub(super) fn statements(
     forms: Forms,
     spec: &TableSpec<'_>,
@@ -140,6 +141,14 @@ pub(super) fn statements(
         }
         if custom.claim.is_some() || !lease.claim_writes_lease() {
             out.push((Event::Stamp, lease.stamp(spec).map_err(refused)?));
+        }
+        // The broker takes an attempt back only where its own claim counted it and the release is
+        // its own.
+        if custom.claim.is_none()
+            && !custom.retry
+            && let Some(give_back) = lease.give_back(spec).map_err(refused)?
+        {
+            out.push((Event::GiveBack, give_back));
         }
     }
     out.push((Event::Insert, dialect.insert(spec).map_err(refused)?));
@@ -469,6 +478,79 @@ pub(super) mod tests {
                     .contains("lease:<Option<DateTime<Utc>>as::ruststream_sqlx::TimeColumn>::Time"),
                 "{db}: {impls}"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_checked_lease_struct_that_counts_attempts_checks_the_release_that_takes_one_back()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dialects: [(&str, &dyn Lease); 3] = [
+            ("postgres", &Postgres),
+            ("mysql", &MySql),
+            ("sqlite", &Sqlite),
+        ];
+        for (db, dialect) in dialects {
+            let db = format_ident!("{db}");
+            let spec = TableSpec::new(
+                "jobs",
+                Column::new("id"),
+                Form::Lease(Column::new("locked_until")),
+            )
+            .attempt(Column::new("attempt"))
+            .payload(Column::new("payload"));
+            let give_back = dialect
+                .give_back(&spec)?
+                .ok_or("a table that counts attempts has the release")?
+                .sql()
+                .replace(' ', "");
+            // A claim or a release of the service's own leaves the broker without the statement.
+            let cases: [(DeriveInput, bool); 3] = [
+                (
+                    parse_quote! {
+                        #[inbox(table = "jobs", checked, db = #db)]
+                        struct Job {
+                            #[field(id)] id: i64,
+                            #[field(attempt)] attempt: i16,
+                            #[field(locked_until)] locked_until: Option<DateTime<Utc>>,
+                            #[field(payload)] payload: Vec<u8>,
+                        }
+                    },
+                    true,
+                ),
+                (
+                    parse_quote! {
+                        #[inbox(table = "jobs", custom(claim, fetch), checked, db = #db)]
+                        struct Job {
+                            #[field(id)] id: i64,
+                            #[field(attempt)] attempt: i16,
+                            #[field(locked_until)] locked_until: Option<DateTime<Utc>>,
+                            #[field(payload)] payload: Vec<u8>,
+                        }
+                    },
+                    false,
+                ),
+                (
+                    parse_quote! {
+                        #[inbox(table = "jobs", custom(retry), checked, db = #db)]
+                        struct Job {
+                            #[field(id)] id: i64,
+                            #[field(attempt)] attempt: i16,
+                            #[field(locked_until)] locked_until: Option<DateTime<Utc>>,
+                            #[field(payload)] payload: Vec<u8>,
+                        }
+                    },
+                    false,
+                ),
+            ];
+            for (input, checks) in cases {
+                let impls = expanded(&input)?;
+                assert_eq!(
+                    checked_texts(&impls).contains(&give_back),
+                    checks,
+                    "{db}: {impls}"
+                );
+            }
         }
         Ok(())
     }

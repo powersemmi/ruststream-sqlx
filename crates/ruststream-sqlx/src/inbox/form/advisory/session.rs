@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
 use super::{ProcessKey, ProcessLocks};
+use crate::inbox::claims::Releasing;
 use crate::inbox::engine::Settling;
 #[cfg(feature = "testing")]
 use crate::inbox::testing::off_clock;
@@ -31,11 +32,13 @@ pub(crate) type Unlock<DB> = for<'a> fn(
 ) -> BoxFuture<'a, Result<bool, Error>>;
 
 /// The release of the lock a session holds, run before the session closes: the row's unlock, the
-/// settlement it runs in, and the key.
+/// settlement it runs in, the key, and the count of a delivery dropped unsettled, which drops once
+/// the session closed.
 pub(crate) struct Unlocking<DB: Database> {
     pub(crate) unlock: Unlock<DB>,
     pub(crate) cx: Settling,
     pub(crate) key: String,
+    pub(crate) releasing: Option<Releasing>,
 }
 
 /// A pool connection a delivery holds, which may hold an advisory lock and an open transaction.
@@ -194,9 +197,14 @@ impl<DB: Database> Drop for Session<DB> {
     }
 }
 
-/// The sessions of one broker being closed, and the connections of claims cut short draining:
-/// `shutdown` waits until none is, and counts the closes of sessions that held a lock it waited
-/// for.
+tokio::task_local! {
+    /// Set while a claim given up on drops, whose connections are closed rather than drained.
+    static ABANDONED: ();
+}
+
+/// The sessions of one broker being closed, the claims cut short that drain or go on, and the
+/// releases of lease deliveries dropped unsettled: `shutdown` waits until none is, and counts the
+/// closes of sessions that held a lock it waited for.
 pub(crate) struct Closing {
     /// The closes started and not yet ended; in process, also the sessions of claims the book
     /// does not hold yet.
@@ -228,6 +236,11 @@ impl Closing {
             #[cfg(feature = "testing")]
             in_process: AtomicBool::new(false),
         }))
+    }
+
+    /// Work `shutdown` waits for until the returned value drops: it ends by a limit of its own.
+    pub(crate) fn count(&'static self) -> Counted {
+        Counted::new(self, false)
     }
 
     /// Marks the start of `shutdown`: from here on, a session that held a lock and ends its close
@@ -289,15 +302,47 @@ impl Closing {
             // Why a timeout: a session that ended while a statement was in flight may never
             // answer another one (sqlx-mysql reads a queued statement's reply as the cut one's).
             let closed = async move {
-                if let Some(Unlocking { unlock, cx, key }) = unlocking {
+                let mut freed = None;
+                if let Some(Unlocking {
+                    unlock,
+                    cx,
+                    key,
+                    releasing,
+                }) = unlocking
+                {
+                    freed = releasing;
                     // A release that fails or finds no lock leaves the close to end the session.
                     let _ = unlock(&mut raw, cx, &key).await;
                 }
-                raw.close().await
+                let closed = raw.close().await;
+                drop(freed);
+                closed
             };
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, closed).await;
         };
         self.run(work);
+    }
+
+    /// Runs `work`, what is left of a claim its stream dropped, in a task `shutdown` waits for,
+    /// within the limit of a close. Past it `late` runs, and `work` is dropped with its
+    /// connections closed at once: `shutdown` waits no further for them.
+    pub(crate) fn finish(
+        &'static self,
+        work: impl Future<Output = ()> + Send + 'static,
+        late: impl FnOnce() + Send + 'static,
+    ) {
+        let counted = Counted::new(self, false);
+        self.run(async move {
+            let _counted = counted;
+            let mut work = Box::pin(work);
+            if tokio::time::timeout(CLOSE_TIMEOUT, &mut work)
+                .await
+                .is_err()
+            {
+                late();
+                ABANDONED.sync_scope((), || drop(work));
+            }
+        });
     }
 
     /// Ends `conn`, which a claim cut short left with a statement in flight: detached from its
@@ -311,6 +356,10 @@ impl Closing {
         // and a claim may be dropped where none runs.
         let _entered = self.runtime.enter();
         let mut raw = conn.detach();
+        // The connection of a claim given up on: dropping it closes its socket.
+        if ABANDONED.try_with(|()| ()).is_ok() {
+            return;
+        }
         let counted = Counted::new(self, false);
         let work = async move {
             let _counted = counted;
@@ -347,7 +396,7 @@ impl Closing {
 }
 
 /// One close in flight, counted while it lives; `locked` where its session held a lock.
-struct Counted {
+pub(crate) struct Counted {
     closing: &'static Closing,
     locked: bool,
 }
@@ -476,6 +525,7 @@ mod tests {
         tokio::time::pause();
         let started = Instant::now();
         session.release_unlocking(Unlocking {
+            releasing: None,
             unlock: unanswered,
             cx: settling(),
             key: "jobs-1".to_owned(),

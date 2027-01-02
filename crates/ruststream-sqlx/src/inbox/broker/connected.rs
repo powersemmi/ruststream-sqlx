@@ -230,6 +230,9 @@ impl<DB: QueueDatabase, D: Dialect + 'static> ConnectedBroker for ConnectedSqlxB
     /// out before. A delivery in work in the lease or row lock form settles as before; its lease
     /// runs out unless it settles first.
     ///
+    /// It waits for the releases of lease deliveries dropped unsettled, each for five seconds at
+    /// most; a row whose release fails comes back when its lease runs out.
+    ///
     /// A claim the runtime cut short when it stopped a subscription may still run on the server:
     /// its connection waits for the server to end the claim's statement and roll its transaction
     /// back, then closes, and `shutdown` waits for it, so the stopped broker holds no lock on the

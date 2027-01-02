@@ -14,6 +14,7 @@ use ruststream::{BatchSlot, BatchStream, CarriesBatch};
 
 #[cfg(feature = "testing")]
 use super::broker::Shared;
+use super::claims::{Claims as Flights, Settled};
 use super::database::QueueDatabase;
 use super::delivery::{Hold, InboxDelivery};
 use super::engine::{Claimed, Events};
@@ -23,7 +24,7 @@ use super::form::lease::{LeaseBook, Slot};
 use super::form::row_lock::BatchTx;
 use super::headers::HeaderCell;
 use super::queue::Queue;
-use super::subscriber::{InboxSubscriber, Taken};
+use super::subscriber::{ClaimBuffers, ClaimOne, InboxSubscriber, OneClaimed, Taken, claim_one};
 use super::{Lane, PayloadLane, PayloadRow, QueueRow, RowLane};
 use crate::inbox::pools::ServicePool;
 
@@ -75,14 +76,14 @@ pin_project! {
     /// The batches of a subscription in the plain mode: each claim fills the slot the runtime lent,
     /// and the claim in flight lives here between polls. Machinery.
     #[doc(hidden)]
-    pub struct Batches<'s, DB, Row, Start, Claim>
+    pub struct Batches<'s, DB, Row, Start, Claim, Claiming>
     where
         DB: QueueDatabase,
         Row: Events<DB>,
     {
-        // The subscription while no claim runs; the claim in flight holds it otherwise, and it
-        // is gone once the broker shut down.
-        idle: Option<&'s mut InboxSubscriber<DB, Row>>,
+        // The subscription and its claim slot while no claim runs; the claim in flight holds
+        // both otherwise, and they are gone once the broker shut down.
+        idle: Option<(&'s mut InboxSubscriber<DB, Row>, Claiming)>,
         #[pin]
         claim: Option<Claim>,
         start: Start,
@@ -100,35 +101,40 @@ where
     Row: Events<DB>,
     Row::Lane: BatchLane<DB, Row>,
 {
+    let claims = subscriber.claims(claim_one::<DB, Row>);
     Batches {
-        idle: Some(subscriber),
+        idle: Some((subscriber, claims)),
         claim: None,
-        start: claim_batch::<DB, Row>,
+        start: claim_batch::<DB, Row, _, _>,
         size,
     }
 }
 
 /// One claim of up to `size` rows; the claim hands the subscription back beside what it took, so
 /// the batch is filled from the subscription's buffers.
-async fn claim_batch<DB: QueueDatabase, Row: Events<DB>>(
+async fn claim_batch<DB, Row, Make, Fut>(
     subscriber: &mut InboxSubscriber<DB, Row>,
+    mut claims: Flights<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>,
     size: NonZeroUsize,
-) -> (
-    &mut InboxSubscriber<DB, Row>,
-    Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>>,
-) {
-    let claimed = subscriber.claim(size.get()).await;
-    (subscriber, claimed)
+) -> ClaimOutcome<'_, DB, Row, Flights<ClaimOne<DB, Row>, ClaimBuffers<DB, Row>, Make, Fut>>
+where
+    DB: QueueDatabase,
+    Row: Events<DB>,
+    Make: Fn(ClaimOne<DB, Row>, ClaimBuffers<DB, Row>) -> Fut,
+    Fut: Future<Output = OneClaimed<DB, Row>>,
+{
+    let claimed = subscriber.claim(&mut claims, size.get()).await;
+    (subscriber, claims, claimed)
 }
 
-impl<'s, DB, Row, Start, Claim> BatchStream<<Row::Lane as BatchLane<DB, Row>>::Batch>
-    for Batches<'s, DB, Row, Start, Claim>
+impl<'s, DB, Row, Start, Claim, Claiming> BatchStream<<Row::Lane as BatchLane<DB, Row>>::Batch>
+    for Batches<'s, DB, Row, Start, Claim, Claiming>
 where
     DB: QueueDatabase,
     Row: Events<DB>,
     Row::Lane: BatchLane<DB, Row>,
-    Start: FnMut(&'s mut InboxSubscriber<DB, Row>, NonZeroUsize) -> Claim,
-    Claim: Future<Output = ClaimOutcome<'s, DB, Row>>,
+    Start: FnMut(&'s mut InboxSubscriber<DB, Row>, Claiming, NonZeroUsize) -> Claim,
+    Claim: Future<Output = ClaimOutcome<'s, DB, Row, Claiming>>,
 {
     type Error = SqlxBrokerError;
 
@@ -140,13 +146,13 @@ where
         let mut this = self.project();
         loop {
             if let Some(claim) = this.claim.as_mut().as_pin_mut() {
-                let (subscriber, claimed) = ready!(claim.poll(cx));
+                let (subscriber, claims, claimed) = ready!(claim.poll(cx));
                 this.claim.set(None);
                 return Poll::Ready(match claimed {
                     // The broker shut down: the subscription stays gone.
                     None => None,
                     Some(Err(error)) => {
-                        *this.idle = Some(subscriber);
+                        *this.idle = Some((subscriber, claims));
                         Some(Err(error))
                     }
                     Some(Ok((taken, count))) => {
@@ -154,23 +160,24 @@ where
                             BatchClaim::new(subscriber, taken, count),
                             slot,
                         );
-                        *this.idle = Some(subscriber);
+                        *this.idle = Some((subscriber, claims));
                         Some(Ok(()))
                     }
                 });
             }
-            let Some(subscriber) = this.idle.take() else {
+            let Some((subscriber, claims)) = this.idle.take() else {
                 return Poll::Ready(None);
             };
-            let claim = (this.start)(subscriber, *this.size);
+            let claim = (this.start)(subscriber, claims, *this.size);
             this.claim.set(Some(claim));
         }
     }
 }
 
 /// What [`claim_batch`] resolves to.
-type ClaimOutcome<'s, DB, Row> = (
+type ClaimOutcome<'s, DB, Row, Claiming> = (
     &'s mut InboxSubscriber<DB, Row>,
+    Claiming,
     Option<Result<(Taken<DB, Row>, usize), SqlxBrokerError>>,
 );
 
@@ -188,10 +195,15 @@ where
             taken,
             count,
         } = claim;
-        let (queue, pool) = (subscriber.queue(), subscriber.pool());
+        let (queue, pool, work) = (
+            subscriber.queue(),
+            subscriber.pool(),
+            subscriber.batch_work(),
+        );
         #[cfg(feature = "testing")]
         let shared = Arc::clone(&subscriber.shared);
         let on = |delivery: InboxDelivery<DB, Row>| {
+            let delivery = delivery.counted_in(work);
             #[cfg(feature = "testing")]
             let delivery = delivery.on(&shared);
             delivery
@@ -327,6 +339,8 @@ where
 struct Origin<DB: QueueDatabase> {
     queue: &'static Queue,
     pool: &'static ServicePool<DB>,
+    /// Where its deliveries count their settlements, where a settlement may free a row.
+    work: Option<&'static Settled>,
     /// The connection the batch was claimed on: a delivery claimed in process keeps the harness's
     /// books.
     #[cfg(feature = "testing")]
@@ -379,7 +393,11 @@ where
             taken,
             count,
         } = claim;
-        let (queue, pool) = (subscriber.queue(), subscriber.pool());
+        let (queue, pool, work) = (
+            subscriber.queue(),
+            subscriber.pool(),
+            subscriber.batch_work(),
+        );
         // The connection the batch was claimed on keeps the harness's books in process.
         #[cfg(feature = "testing")]
         let shared = &self
@@ -387,12 +405,14 @@ where
             .get_or_insert_with(|| Origin {
                 queue,
                 pool,
+                work,
                 shared: Arc::clone(&subscriber.shared),
             })
             .shared;
         #[cfg(not(feature = "testing"))]
-        self.from.get_or_insert(Origin { queue, pool });
+        self.from.get_or_insert(Origin { queue, pool, work });
         let on = |delivery: InboxDelivery<DB, Row>| {
+            let delivery = delivery.counted_in(work);
             #[cfg(feature = "testing")]
             let delivery = delivery.on(shared);
             delivery
@@ -555,7 +575,8 @@ where
         // The batch filled one claim per row, so a row is here whenever its claim is.
         let row = self.rows.next()?;
         let headers = self.headers.next().unwrap_or_default();
-        let delivery = InboxDelivery::of_batch(row, headers, hold, from.queue, from.pool);
+        let delivery = InboxDelivery::of_batch(row, headers, hold, from.queue, from.pool)
+            .counted_in(from.work);
         #[cfg(feature = "testing")]
         let delivery = delivery.on(&from.shared);
         Some(delivery)

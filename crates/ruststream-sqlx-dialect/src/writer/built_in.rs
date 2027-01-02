@@ -310,6 +310,26 @@ pub(crate) trait BuiltIn: Dialect {
         Ok(sql.finish())
     }
 
+    /// The release that takes back the attempt the claim counted, for a table that counts them.
+    fn give_back_statement(
+        &self,
+        spec: &TableSpec<'_>,
+    ) -> Result<Option<Statement>, StatementError> {
+        let expiry = self.leased(spec, "give_back")?;
+        let Some(attempt) = spec.column(Role::Attempt) else {
+            return Ok(None);
+        };
+        let mut sql = SqlWriter::new(self);
+        sql.push("UPDATE ")
+            .table(spec)
+            .push(" SET ")
+            .ident(expiry.name())
+            .push(" = NULL, ")
+            .decrement(attempt.name())
+            .settled_row(spec);
+        Ok(Some(sql.finish()))
+    }
+
     /// The extension of a delivery's lease while the row still holds its token.
     fn extend_statement(&self, spec: &TableSpec<'_>) -> Result<Statement, StatementError> {
         let expiry = self.leased(spec, "extend")?;

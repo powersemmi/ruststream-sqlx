@@ -9,6 +9,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use crate::inbox::broker::Shared;
+use crate::inbox::claims::Releasing;
 use crate::inbox::database::QueueDatabase;
 use crate::inbox::engine::{Events, Now, Settled, Settling};
 use crate::inbox::form::advisory::session::Closing;
@@ -20,6 +21,7 @@ pub(crate) mod claim;
 pub(crate) mod settle;
 mod slots;
 
+use settle::{Unsettled, release};
 use slots::{Extended, Leases, Resolving, Round};
 
 /// The deliveries of one lease subscription in work, the pool they settle on, and what its keeper
@@ -119,6 +121,23 @@ impl<DB: QueueDatabase, Row: Events<DB>> LeaseBook<DB, Row> {
     /// The runtime the broker connected on.
     pub(crate) const fn runtime(&self) -> &Handle {
         &self.runtime
+    }
+
+    /// Releases the row of a delivery dropped unsettled in a task `shutdown` waits for.
+    pub(crate) fn release_dropped(
+        &'static self,
+        slot: Slot,
+        queue: &'static Queue,
+        id: Row::Id,
+        unsettled: Unsettled,
+        releasing: Option<Releasing>,
+    ) {
+        let counted = self.closing.count();
+        drop(self.runtime.spawn(async move {
+            let _counted = counted;
+            let _releasing = releasing;
+            release::<DB, Row>(self, slot, queue, id, Now::default(), unsettled).await;
+        }));
     }
 
     /// The broker's closes, where a claim cut short drains.
