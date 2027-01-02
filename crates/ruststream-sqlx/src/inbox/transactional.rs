@@ -3,7 +3,8 @@
 //! handler borrows, and the book a subscription lends its deliveries' transactions from.
 
 use ruststream::runtime::{
-    AsDeclared, Declared, IntoDeclared, SubscriberBuilder, SubscriberSettings, WorkersStep,
+    AsDeclared, Axis, Declared, HandleValue, IntoDeclared, OneByOne, ReplyValue, SubscriberBuilder,
+    SubscriberSettings, UnbuiltDefinition, WorkersStep, forms,
 };
 
 use super::queue::InboxQueue;
@@ -258,6 +259,9 @@ pub trait InboxSettings<Mk = AsDeclared>: IntoDeclared<Mk> {
     /// # }
     /// # fn main() {}
     /// ```
+    // Without a driver the example would fail for that reason alone, so it renders where one is
+    // on, as on docs.rs.
+    #[cfg_attr(feature = "postgres", doc = include_str!("transactional/batch_refused.md"))]
     fn transactional(self) -> <<Self::Decl as Declared>::Settings as TransactionalStep>::Out
     where
         <Self::Decl as Declared>::Settings: TransactionalStep,
@@ -355,6 +359,7 @@ impl<Def, Row, State, DefCodec> TransactionalStep
     for SubscriberBuilder<Def, InboxQueue<Row, Plain>, State, DefCodec>
 where
     Def: Declared,
+    Def::Form: SingleDeliveries<Def>,
 {
     type Out = SubscriberBuilder<Def, InboxQueue<Row, Transactional>, State, DefCodec>;
 
@@ -362,3 +367,46 @@ where
         self.map_source(InboxQueue::into_transactional)
     }
 }
+
+/// A mount form whose handler takes one delivery at a time, the only kind a transaction serves.
+/// Machinery behind [`InboxSettings::transactional`]; never named in a service.
+// The step refuses a batch itself: a source that gathers batches on the client, such as the core's
+// `Buffered`, hides the transactional subscriber's `DELIVERS_BATCHES`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a batch takes no transaction: `.transactional()` serves single deliveries",
+    label = "this handler takes a batch",
+    note = "remove `.transactional()`, or take the messages one by one"
+)]
+pub trait SingleDeliveries<Def> {}
+
+impl<Def> SingleDeliveries<Def> for forms::Subscribing {}
+
+impl<Def> SingleDeliveries<Def> for forms::RawSubscribing {}
+
+impl<Def> SingleDeliveries<Def> for forms::RawReply {}
+
+impl<Def> SingleDeliveries<Def> for forms::Publishing {}
+
+impl<Def> SingleDeliveries<Def> for forms::Out {}
+
+impl<Def> SingleDeliveries<Def> for forms::PublishingOut {}
+
+impl<Def> SingleDeliveries<Def> for forms::RawReplyOut {}
+
+// Before `.build()` a manual chain has one form for a single handler and a batch, so the handler
+// value's axis answers. The bound goes through the axis's family, so that a batch fails on this
+// trait and gets its message, not on a bound of the core's.
+impl<A, R, O, C, H, Doc> SingleDeliveries<HandleValue<A, R, O, C, H, Doc>> for UnbuiltDefinition
+where
+    A: Axis,
+    A::Family: SingleDeliveries<()>,
+{
+}
+
+impl<V, Dest> SingleDeliveries<ReplyValue<V, Dest>> for UnbuiltDefinition where
+    Self: SingleDeliveries<V>
+{
+}
+
+impl SingleDeliveries<()> for OneByOne {}
