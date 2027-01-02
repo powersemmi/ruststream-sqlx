@@ -118,7 +118,9 @@ pub trait Advisory: Dialect {
     /// The candidates: up to [`Param::Limit`](crate::Param::Limit) claimable rows of the
     /// subscription's group in claim order, two columns each, the id and the lock key as text
     /// (named `__lock`). It takes no lock and writes nothing; where the database can tell, it
-    /// leaves out the rows whose key another session holds.
+    /// leaves out the rows whose key another session holds. A dialect that leaves out held keys
+    /// leaves a key out with all its rows, or returns the key's rows from its first claimable one
+    /// on, in claim order: otherwise a key released midway lets a later row in first.
     ///
     /// # Errors
     ///

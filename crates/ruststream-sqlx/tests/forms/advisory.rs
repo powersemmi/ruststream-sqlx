@@ -12,6 +12,7 @@
 mod events;
 mod in_work;
 mod keys;
+mod order;
 mod own_lock;
 mod sessions;
 mod settle;

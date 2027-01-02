@@ -101,6 +101,71 @@ fn the_database_renders_the_key_from_its_parts() -> Result<(), StatementError> {
     Ok(())
 }
 
+/// The probe of the free rows' keys, up to the limit's number.
+const PROBED: &str = r#" OFFSET 0) AS __candidates WHERE pg_try_advisory_xact_lock_shared(hashtextextended("__lock", 0)) LIMIT "#;
+
+/// The claim of rows that share keys: `rows` are the claimable rows with their keys in claim order,
+/// `free` the same for the subquery, and the limits are the numbers of the two `LIMIT`s.
+fn of_free_keys(rows: &str, free: &str, inner: &str, outer: &str) -> String {
+    format!(
+        r#"SELECT "job_id", "__lock" FROM ({rows} OFFSET 0) AS __claimable WHERE "__lock" COLLATE "C" = ANY (ARRAY(SELECT "__lock" FROM ({free}{PROBED}{inner})) LIMIT {outer}"#
+    )
+}
+
+#[test]
+fn rows_that_share_a_key_give_the_claim_their_rows_from_the_first() -> Result<(), StatementError> {
+    let one = claim_keyed(&[KeyPart::Column("tenant")])?;
+    let rows = r#"SELECT "job_id", concat("tenant") AS "__lock" FROM "jobs" ORDER BY "job_id""#;
+    assert_eq!(one.sql(), of_free_keys(rows, rows, "$1", "$2"));
+    assert_eq!(one.params(), [Param::Limit, Param::Limit]);
+    // Two columns make one text, and a column named twice needs no care of its own.
+    let two = claim_keyed(&[
+        KeyPart::Column("tenant"),
+        KeyPart::Literal("-"),
+        KeyPart::Column("kind"),
+    ])?;
+    let rows = r#"SELECT "job_id", concat("tenant", '-', "kind") AS "__lock" FROM "jobs" ORDER BY "job_id""#;
+    assert_eq!(two.sql(), of_free_keys(rows, rows, "$1", "$2"));
+    // A key of no column is one text for every row.
+    let none = claim_keyed(&[KeyPart::Literal("ledger")])?;
+    let rows = r#"SELECT "job_id", concat('ledger') AS "__lock" FROM "jobs" ORDER BY "job_id""#;
+    assert_eq!(none.sql(), of_free_keys(rows, rows, "$1", "$2"));
+    Ok(())
+}
+
+#[test]
+fn the_rows_of_a_key_are_among_the_claimable_rows() -> Result<(), StatementError> {
+    const TENANT: &[KeyPart<'static>] = &[KeyPart::Column("tenant")];
+    let claim = Postgres.advisory_claim(
+        &TableSpec::new("jobs", Column::new("job_id"), Form::Advisory(TENANT))
+            .group(Column::new("name"))
+            .retry_after(Column::new("retry_after"))
+            .priority(Column::new("priority"))
+            .processed_at(Column::new("processed_at")),
+    )?;
+    let rows = |group: &str, now: &str| {
+        format!(
+            r#"SELECT "job_id", concat("tenant") AS "__lock" FROM "jobs" WHERE "name" = {group} AND "retry_after" <= {now} AND "processed_at" IS NULL ORDER BY "priority", "retry_after", "job_id""#
+        )
+    };
+    assert_eq!(
+        claim.sql(),
+        of_free_keys(&rows("$1", "$2"), &rows("$3", "$4"), "$5", "$6"),
+    );
+    assert_eq!(
+        claim.params(),
+        [
+            Param::Group,
+            Param::Now,
+            Param::Group,
+            Param::Now,
+            Param::Limit,
+            Param::Limit
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn the_lock_and_the_unlock_hash_the_key_and_return_one_integer() {
     let lock = Postgres.lock();

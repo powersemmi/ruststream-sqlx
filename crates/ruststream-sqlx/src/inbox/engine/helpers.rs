@@ -150,7 +150,19 @@ where
     DB: QueueDatabase,
     Row: Events<DB>,
 {
-    let mut arguments = DB::Arguments::default();
+    bind_arguments(statement, values, DB::Arguments::default())
+}
+
+/// [`arguments`], bound into `arguments`.
+pub(crate) fn bind_arguments<DB, Row>(
+    statement: Stmt,
+    values: &Values<'_, DB, Row>,
+    mut arguments: DB::Arguments,
+) -> Result<DB::Arguments, Error>
+where
+    DB: QueueDatabase,
+    Row: Events<DB>,
+{
     for &param in statement.params {
         if !Row::bind(param, &mut arguments, values)? {
             return Err(unbound(param, values.event));

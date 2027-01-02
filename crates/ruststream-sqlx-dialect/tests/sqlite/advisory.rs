@@ -47,6 +47,17 @@ fn the_candidates_carry_their_keys() -> Result<(), StatementError> {
 }
 
 #[test]
+fn rows_that_share_a_key_are_all_selected() -> Result<(), StatementError> {
+    // The claim meets the key in work itself, so the select leaves the whole group to it.
+    let claim = claim_keyed(&[KeyPart::Column("tenant")])?;
+    assert_eq!(
+        claim.sql(),
+        "SELECT `job_id`, CAST(ifnull(`tenant`, '') AS TEXT) AS `__lock` FROM `jobs` ORDER BY `job_id` LIMIT ?",
+    );
+    Ok(())
+}
+
+#[test]
 fn the_database_renders_the_key_from_its_parts() -> Result<(), StatementError> {
     // A key of one column renders without a literal.
     assert_eq!(

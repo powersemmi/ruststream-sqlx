@@ -55,8 +55,10 @@ pub(crate) const SPELLING: Spelling = Spelling {
 /// (`hashtextextended`, Postgres 11 or later) holds the row, so two keys with one hash wait for
 /// each other: a delay, never a double delivery. The claim leaves out the keys another session
 /// holds: it probes each candidate's key with a shared lock that ends with the claim's own
-/// transaction, in claim order and only until it has its rows. The take counts the attempt and
-/// returns the row in one statement.
+/// transaction, in claim order and only until it has its rows. Where rows share a key, it selects
+/// the claimable rows whose key is among those of the first free rows, in one statement, so each
+/// key's rows come from its first claimable one on. The keys are compared byte by byte, whatever
+/// the columns' collations. The take counts the attempt and returns the row in one statement.
 ///
 /// In a table with FIFO groups a claim's transaction takes its group
 /// ([`fifo_guard`](Dialect::fifo_guard)) with a lock the transaction holds on the 64-bit hash of

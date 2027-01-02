@@ -109,10 +109,14 @@ pub(crate) const SPELLING: Spelling = Spelling {
 /// In the advisory lock form a row's key is the text `CONCAT_WS` renders from the key's parts, a
 /// column without a value skipped. A session lock (`GET_LOCK`) holds the row, named by the table's
 /// database, a dot and the key (`app.jobs-7`): the server names its locks server-wide, and the
-/// database keeps the locks of two databases on one server apart. The server takes a lock name of
-/// 1 to 64 characters, so a longer name is locked by its SHA-256, 64 characters of hex: the claim
-/// selects the name it locks. The claim leaves out the names `IS_USED_LOCK` reports in use. An
-/// update returns no rows here, so the take counts the attempt, then reads the row.
+/// database keeps the locks of two databases on one server apart. The server takes a lock name of 1
+/// to 64 characters, so a longer name is locked by its SHA-256, 64 characters of hex: the claim
+/// selects the name it locks. The claim leaves out the names `IS_USED_LOCK` reports in use. Where
+/// rows share a key, it selects the claimable rows whose key text is among those of the first free
+/// rows, in one statement, so each key's rows come from its first claimable one on. The claim
+/// compares the `CRC32` sums of the texts, which read their bytes, whatever the columns'
+/// collations. Two keys with one sum can only delay each other: the lock is named by the whole text.
+/// An update returns no rows here, so the take counts the attempt, then reads the row.
 ///
 /// In a table with FIFO groups a claim's transaction takes its group
 /// ([`fifo_guard`](Dialect::fifo_guard)) with a locking read of the group's unfinished rows that

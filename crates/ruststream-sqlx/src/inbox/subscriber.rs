@@ -324,7 +324,7 @@ impl<DB: QueueDatabase, Row: Events<DB>> ClaimBuffers<DB, Row> {
         self.transactions.get_mut().clear();
         if let Some(advised) = self.advised.as_deref_mut() {
             advised.holds.clear();
-            advised.taken.clear();
+            advised.passed.clear();
         }
     }
 }

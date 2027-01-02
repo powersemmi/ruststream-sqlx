@@ -17,8 +17,9 @@ pub(crate) struct Advised<DB: QueueDatabase, Row: Events<DB>> {
     pub(crate) holds: Vec<LockHold<DB>>,
     /// The candidates of the last claim, whose keys' buffers the next one writes over.
     pub(crate) candidates: Candidates<Row::Id>,
-    /// The candidates the last claim took, by their place among the candidates.
-    pub(crate) taken: Vec<usize>,
+    /// The candidates whose key the last claim is done with, taken or refused, by their place
+    /// among the candidates.
+    pub(crate) passed: Vec<usize>,
 }
 
 impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
@@ -26,7 +27,7 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
         Self {
             holds: Vec::new(),
             candidates: Candidates::default(),
-            taken: Vec::new(),
+            passed: Vec::new(),
         }
     }
 }
@@ -37,12 +38,16 @@ impl<DB: QueueDatabase, Row: Events<DB>> Default for Advised<DB, Row> {
 ///
 /// The first session waits for the pool; each next one is an idle connection, or a new one while
 /// the pool is below its size, and the claim ends where the pool is full. A key this claim took
-/// already is passed over, and so is a key another session holds. The candidate select reads as
-/// many rows past `limit` as there are keys in work it cannot leave out. A session left over holds
-/// nothing and goes back to the pool. A claim that fails or is dropped midway leaves no lock: what
-/// it took drops, so each session ends, one that may hold a lock closed after an unlock of its key,
-/// and each row returns. The select reads one more candidate for each of the `beside` claims of the
-/// subscription in flight, which may lock the first ones meanwhile.
+/// already is passed over. A key it was refused, one another session holds, stays passed over for
+/// the rest of the claim: the row it was refused for would otherwise be overtaken by one behind it.
+/// A select that probes the locks returns a shared key's rows from its first claimable one on, so no
+/// probe lets a later row of the key in either.
+/// The candidate select reads as many rows past `limit` as there are keys in work it cannot leave
+/// out. A session left over holds nothing and goes back to the pool. A claim that fails or is
+/// dropped midway leaves no lock: what it took drops, so each session ends, one that may hold a
+/// lock closed after an unlock of its key, and each row returns. The select reads one more candidate
+/// for each of the `beside` claims of the subscription in flight, which may lock the first ones
+/// meanwhile.
 // The claim writes into buffers its caller lends one by one; bundling them would only name the list.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn claim_advised<DB, Row>(
@@ -70,7 +75,7 @@ where
     let Advised {
         holds,
         candidates,
-        taken,
+        passed,
     } = advised;
     let mut taking = Taking {
         rows,
@@ -92,12 +97,14 @@ where
         let Some((id, key)) = candidates.get(index) else {
             continue;
         };
-        let held_already = taken.iter().any(|&earlier| {
+        // A refused key is not tried again: it may be free by now, and this row is not the first of
+        // its group any more.
+        let done_with = passed.iter().any(|&earlier| {
             candidates
                 .get(earlier)
                 .is_some_and(|(_, other)| other == key)
         });
-        if held_already {
+        if done_with {
             continue;
         }
         if spare.is_none() {
@@ -125,6 +132,7 @@ where
             took
         };
         if !took {
+            passed.push(index);
             spare = Some(locked.into_session());
             continue;
         }
@@ -159,7 +167,7 @@ where
             begin_on(locked.session(), prepared).await?;
         }
         taking.holds.push(book.enter(key, locked.into_session()));
-        taken.push(index);
+        passed.push(index);
         if taking.holds.len() >= limit {
             break;
         }
