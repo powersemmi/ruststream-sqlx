@@ -25,7 +25,7 @@ use ruststream::{
     BatchSlot, BatchStream, BatchSubscriber, Broker, ConnectedBroker, IncomingMessage, Settle,
     Subscriber, SubscriptionSource,
 };
-use ruststream_sqlx::{InboxQueue, Insert, SqlxBroker};
+use ruststream_sqlx::{InboxQueue, InboxSettings, Insert, SqlxBroker};
 use serde::Deserialize;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -42,6 +42,9 @@ const CLAIMED: Duration = Duration::from_secs(5);
 
 /// How long a test lets a claim come back empty and the subscription start to wait.
 const MOMENT: Duration = Duration::from_millis(500);
+
+/// The same where a test does it round after round.
+const HELD: Duration = Duration::from_millis(100);
 
 /// A poll interval no test waits out: only a wake brings the next row in time.
 const AN_HOUR: Duration = Duration::from_secs(3600);
@@ -137,6 +140,49 @@ live::fifo_matrix! {
                 .expect("the claim");
             assert_eq!(again.payload(), posting(1));
             again.ack().await.expect("the row settles");
+        }
+        drop(subscriber);
+        connected.shutdown().await.expect("the broker shuts down");
+        db.finish().await;
+    }
+
+    // In the row lock form the delivery's own transaction keeps the group until its connection
+    // closed, so a wake before that end finds the group held. Each round drops one delivery.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_transactional_delivery_dropped_unsettled_brings_its_row_again() {
+        let Some(db) = database().await else { return };
+        rows(&db.pool, 1).await;
+        let connected = SqlxBroker::new(db.pool.clone())
+            .poll_interval(AN_HOUR)
+            .connect()
+            .await
+            .expect("the broker connects");
+        let mut source = None;
+        let _ = post::<()>.transactional().map_source(|queue| source.insert(queue).clone());
+        let mut subscriber = source
+            .expect("the mount has a source")
+            .subscribe(&connected)
+            .await
+            .expect("the subscription opens");
+        {
+            let mut deliveries = pin!(subscriber.stream());
+            let mut held = tokio::time::timeout(CLAIMED, deliveries.next())
+                .await
+                .expect("the row is claimed")
+                .expect("the stream goes on")
+                .expect("the claim");
+            for round in 1..=20 {
+                let beside = tokio::time::timeout(HELD, deliveries.next()).await;
+                assert!(beside.is_err(), "a row came while its group had one in work");
+                drop(held);
+                held = tokio::time::timeout(CLAIMED, deliveries.next())
+                    .await
+                    .unwrap_or_else(|_| panic!("drop {round}: the row comes again"))
+                    .expect("the stream goes on")
+                    .expect("the claim");
+                assert_eq!(held.payload(), posting(1));
+            }
+            held.ack().await.expect("the row settles");
         }
         drop(subscriber);
         connected.shutdown().await.expect("the broker shuts down");

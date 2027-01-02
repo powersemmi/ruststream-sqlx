@@ -4,10 +4,10 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 
 use sqlx::pool::PoolConnection;
-use sqlx::{Database, Error, Pool, SqlStr};
+use sqlx::{Connection, Database, Error, Pool, SqlStr};
 use sqlx_core::transaction::TransactionManager;
 
-use crate::inbox::form::advisory::session::Closing;
+use crate::inbox::form::advisory::session::{CLOSE_TIMEOUT, Closing};
 
 /// A transaction on a connection of the pool: a claim's, a batch's, or a settlement's of its own.
 ///
@@ -128,6 +128,21 @@ impl<DB: Database> PoolTx<DB> {
         DB::TransactionManager::rollback(&mut *self).await?;
         self.open = false;
         Ok(())
+    }
+
+    /// Ends the transaction of a delivery dropped unsettled, whose handler may have left a statement
+    /// midway on it: once the server answers for that statement the transaction rolls back, and the
+    /// connection closes. Past the limit of a close, or where the server fails, the connection closes
+    /// all the same.
+    pub(crate) async fn end_dropped(mut self) {
+        let conn = &mut *self;
+        let rolled_back = async {
+            // The ping reads the reply of a statement in flight before its own.
+            conn.ping().await?;
+            DB::TransactionManager::rollback(conn).await
+        };
+        // The transaction stays marked open, so its drop closes the connection.
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, rolled_back).await;
     }
 }
 

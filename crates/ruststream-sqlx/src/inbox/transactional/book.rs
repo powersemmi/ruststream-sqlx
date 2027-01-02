@@ -6,10 +6,14 @@ use std::mem::{self, ManuallyDrop};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sqlx::Database;
+use tokio::runtime::Handle;
 use tokio::task::Id;
 
 use super::tx::Lender;
 use super::writers::{self, Holding, Lookup, Ran, Watch};
+use crate::inbox::claims::Releasing;
+#[cfg(feature = "testing")]
+use crate::inbox::testing::off_clock;
 use crate::inbox::tx::PoolTx;
 
 /// A delivery's place in a [`TxBook`]: the slot, and which of the deliveries that held the slot it
@@ -244,6 +248,32 @@ impl<DB: Database> TxHold<DB> {
     pub(crate) fn settle(self) -> Option<Returned<DB>> {
         let hold = ManuallyDrop::new(self);
         hold.book.leave(hold.slot)
+    }
+
+    /// Ends the transaction of a delivery dropped unsettled, and drops `releasing` once the server
+    /// rolled it back: what the row's group waits for. Without a runtime the connection closes as
+    /// the transaction drops.
+    pub(crate) fn end_after(
+        self,
+        releasing: Releasing,
+        #[cfg(feature = "testing")] in_process: bool,
+    ) {
+        let Some(returned) = self.settle() else {
+            return;
+        };
+        let Ok(runtime) = Handle::try_current() else {
+            return;
+        };
+        let ended = async move {
+            let _releasing = releasing;
+            returned.tx.end_dropped().await;
+        };
+        #[cfg(feature = "testing")]
+        if in_process {
+            drop(runtime.spawn(off_clock(ended)));
+            return;
+        }
+        drop(runtime.spawn(ended));
     }
 }
 

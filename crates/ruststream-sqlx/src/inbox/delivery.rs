@@ -672,6 +672,17 @@ impl<DB: QueueDatabase, Row: Events<DB>, Mode> Drop for InboxDelivery<DB, Row, M
                 }
             }
             Hold::Batch(batch) => batch.release(self.queue, releasing),
+            // Where the group waits for the row, its wake follows the end of the transaction on the
+            // server, which a close alone does not wait for.
+            Hold::Lent(hold) if self.queue.settlement_frees_rows() => {
+                if let Some(releasing) = releasing {
+                    hold.end_after(
+                        releasing,
+                        #[cfg(feature = "testing")]
+                        in_process.is_some(),
+                    );
+                }
+            }
             // Nothing async runs in `drop`: the transaction ends as its hold drops, its connection
             // closed rather than rolled back, as the handler may have left a statement midway on
             // it; the server rolls the transaction back and the row returns at once.
